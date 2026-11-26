@@ -20,7 +20,18 @@ W, H = 1800, 1100
 
 COL = {                      # 颜色（0～1）
     'shell': (0.93, 0.92, 0.89), 'cover': (0.90, 0.89, 0.86), 'bezel': (0.10, 0.10, 0.11),
-    'sw': (0.72, 0.74, 0.76), 'lever': (0.95, 0.92, 0.84), 'usb': (0.62, 0.64, 0.66)}
+    'sw': (0.72, 0.74, 0.76), 'lever': (0.95, 0.92, 0.84), 'usb': (0.62, 0.64, 0.66),
+    'acry': (0.97, 0.97, 0.96), 'glass': (0.74, 0.82, 0.90)}
+
+
+def acrylic_actors(z=0.0):
+    """亚克力面板：白底丝印（不透明，挖掉显示区）+ 显示窗那块的玻璃（半透明）；z 负值用于爆炸图把它拉到前面"""
+    print_, win = ec.acrylic(z)
+    if print_ is None:
+        return []
+    glass = actor(poly(win), COL['glass'], spec=1.0, power=90)
+    glass.GetProperty().SetOpacity(0.18)
+    return [actor(poly(print_), COL['acry'], spec=0.12, power=20, amb=0.34), glass]
 
 
 def poly(shape):
@@ -35,7 +46,7 @@ def poly(shape):
     return n.GetOutput()
 
 
-def actor(pd, color, spec=0.25, power=25):
+def actor(pd, color, spec=0.25, power=25, amb=0.12):
     m = vtk.vtkPolyDataMapper()
     m.SetInputData(pd)
     a = vtk.vtkActor()
@@ -43,8 +54,8 @@ def actor(pd, color, spec=0.25, power=25):
     p = a.GetProperty()
     p.SetColor(*color)
     p.SetInterpolationToPhong()
-    p.SetAmbient(0.12)
-    p.SetDiffuse(0.85)
+    p.SetAmbient(amb)
+    p.SetDiffuse(0.85 if amb <= 0.2 else 0.85 - (amb - 0.12) * 0.6)
     p.SetSpecular(spec)
     p.SetSpecularPower(power)
     return a
@@ -106,6 +117,7 @@ def scene():
             actor(poly(d['USB0']), COL['usb'], spec=0.6, power=50), screen_actor(),
             actor(poly(d['PCB']), (0.13, 0.36, 0.22), spec=0.3),   # 开关扇形两边的空当、USB 口里看得到 PCB
             actor(poly(d['喇叭']), (0.16, 0.16, 0.17), spec=0.2)]   # 后盖出声孔里看到的是喇叭
+    acts += acrylic_actors()                        # 面板最后加：透明窗要盖在屏贴图上
     if KEY3:
         for b in ec.buttons():                     # 三按键版：三个按钮头（橙色，和外壳区分开）
             acts.append(actor(poly(b), (0.95, 0.55, 0.2), spec=0.25, power=25))
@@ -117,7 +129,7 @@ def scene():
     return acts
 
 
-def render(acts, name, focal, direction, dist, up, angle=26, size=(W, H), points=()):
+def render(acts, name, focal, direction, dist, up, angle=26, size=(W, H), points=(), head=False, ssao=True):
     """渲染一张存成 docs/<name>；points 是要标注的三维点，返回它们在图上的像素坐标（左上角为原点）"""
     ren = vtk.vtkRenderer()
     for a in acts:
@@ -128,14 +140,21 @@ def render(acts, name, focal, direction, dist, up, angle=26, size=(W, H), points
     kit = vtk.vtkLightKit()
     kit.SetKeyLightIntensity(0.95)
     kit.AddLightsToRenderer(ren)
+    ren.SetTwoSidedLighting(True)      # 布尔运算出来的实体，VTK 重算法线后可能朝里，双面光照免受影响
+    if head:                           # 单独的零件图：补一盏头灯，正对镜头的面才白得起来
+        hl = vtk.vtkLight()
+        hl.SetLightTypeToHeadlight()
+        hl.SetIntensity(0.45)
+        ren.AddLight(hl)
     ren.SetUseFXAA(True)
-    try:                                  # 环境光遮蔽：缝、槽、挡肩根部有阴影，立体感好一些
-        ren.SetUseSSAO(True)
-        ren.SetSSAORadius(1.2)
-        ren.SetSSAOBias(0.02)
-        ren.SetSSAOKernelSize(128)
-    except AttributeError:
-        pass
+    if ssao:
+        try:                              # 环境光遮蔽：缝、槽、挡肩根部有阴影，立体感好一些
+            ren.SetUseSSAO(True)
+            ren.SetSSAORadius(1.2)
+            ren.SetSSAOBias(0.02)
+            ren.SetSSAOKernelSize(128)
+        except AttributeError:
+            pass
     cam = ren.GetActiveCamera()
     n = sum(v * v for v in direction) ** 0.5
     cam.SetFocalPoint(*focal)
@@ -173,7 +192,7 @@ def render(acts, name, focal, direction, dist, up, angle=26, size=(W, H), points
 
 
 # ───────── 外壳爆炸图（只有前壳、后盖、4 颗螺丝，不加文字）─────────
-EX = {'后盖': 26, '竖螺丝': 40, '横螺丝': 12}       # 后盖、左端竖螺丝沿 z 拉开多少；右端横螺丝沿 +x 拉出多少
+EX = {'后盖': 26, '竖螺丝': 40, '横螺丝': 12, '亚克力': -40}   # 后盖、左端竖螺丝沿 z 拉开多少；右端横螺丝沿 +x 拉出多少；亚克力往正面前方拉
 
 
 def screw(length):
@@ -201,8 +220,17 @@ def exploded():
     for y, _, _ in ec.RSCREW:
         s = screw(5.0).rotate((0, 0, 0), (0, 1, 0), 90).translate((ec.XW1 + EX['横螺丝'], y, ec.RSCREW_Z))
         acts.append(actor(poly(s), metal, spec=0.8, power=60))
+    acts += acrylic_actors(EX['亚克力'])             # 亚克力往正面前方拉开，看得到白底丝印和显示窗
     cx, cy = (ec.X0 + ec.X1) / 2, (ec.Y0 + ec.Y1) / 2
     render(acts, f'render-{SHOT}-exploded.png', (cx + 3, cy + 6, 24), (0.42, 1.0, 0.9), 215, (0, 0, 1), angle=30, size=(1800, 1300))
+
+
+def acrylic_shot():
+    """亚克力面板单独一张：白底丝印 + 显示窗玻璃，斜着看得到 1mm 的厚度和圆角"""
+    if not ec.ACRY_T:
+        return
+    cx, cy = (ec.X0 + ec.X1) / 2, (ec.Y0 + ec.Y1) / 2
+    render(acrylic_actors(), 'render-acrylic.png', (cx, cy, 0.55), (0.38, 0.60, 0.70), 152, (0, 1, 0), angle=22, size=(1500, 900), head=True, ssao=False)
 
 
 def main():
@@ -228,6 +256,7 @@ def main():
     sheet.save(path)
     print('输出', os.path.relpath(path, ROOT))
     exploded()
+    acrylic_shot()
 
 
 if __name__ == '__main__':

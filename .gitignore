@@ -1,0 +1,11 @@
+# 读音源文件：仓库里只存 data/audio/<音色>.zip 两个文件（af_heart 18.6MB、vv11 7.6MB），
+# 两万多个散 .opus 不解出来提交。要用的时候 node tools/audiozip.js extract <音色> 还原，用完能删。
+data/audio/af_heart/
+data/audio/vv11/
+
+# 试听页：node tools/listen.js 生成
+data/audio/listen.html
+
+# Python
+__pycache__/
+*.pyc

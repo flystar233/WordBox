@@ -29,7 +29,10 @@ PCB_W, PCB_H, PCB_T = E['board']['w'], E['board']['h'], 1.0
 
 # ── 尺寸参数（mm）──
 SCR_W, SCR_H, SCR_T = 56.2, 27.07, 0.8          # 屏模组
-WALL, GAP, FRAME, COVER = 1.2, 0.2, 1.2, 1.5     # 壁厚、屏到内壁的间隙、面框、后盖
+WALL, GAP, FRAME, COVER = 1.2, 0.2, 1.6, 1.5     # 壁厚、屏到内壁的间隙、面框、后盖
+# 面框 1.2 → 1.6（11-26）：正面贴 1mm 亚克力、挖 1.05 沉台（板厚 + 0.05 胶层），窗口那圈只剩 0.55；
+#   1.2 的话只剩 0.15，一层都不到。代价是整机厚 0.4（12.11 → 12.51）
+ACRY_T, ACRY_GAP, ACRY_INSET = 1.0, 0.05, 1.0    # 亚克力板厚、胶层、沉台离外形内缩（让开 0.5 的前沿倒角）
 # 侧按键：三个单独按钮（11-19 起翘板键废弃）。推杆已经伸进墙里约 0.5，按键那面墙加厚到 2.2 才放得下"凸缘 + 行程"。
 #   墙外皮 BTN_SKIN 开孔，按钮头 BTN_CAP（x × z）从孔里伸出去、凸出外壳 BTN_PROUD；凸缘 BTN_FL 比孔大一圈，卡在墙内侧挖的窝里，
 #   凸缘背面离推杆 KEY_PRELOAD_GAP。按钮从里面塞进孔，装好屏和 PCB 后推杆挡着，掉不出来。孔、窝都比按钮大 BTN_CLR（单边）
@@ -49,6 +52,13 @@ SCREW_PILOT, SCREW_DEPTH, SCREW_CLR, SCREW_CSK = 1.8, 7.5, 2.3, 4.0   # 底孔�
 # 11-19 第三版：底孔离内腔 1.2 → 1.6（自攻会把孔往外撑，孔四周至少留 1.6 ≈ 4 圈线）；左端螺丝改 M2 × 6，进端块 4.5（≈ 2 倍直径）
 SCREW_IN, SCREW_OUT = 1.6, 2.6        # 11-19 review：2.45 时沉头孔边离外沿倒角只剩 0.15，打出来连成一片，加到 2.6
 END_EXT = round(SCREW_IN + SCREW_PILOT / 2 + SCREW_OUT - WALL, 2)
+# 11-26：左端两颗竖螺丝原来也放在离长边 2.6 的地方，正好压在圆角上——螺丝中心到圆角圆心（R_OUT = 1.7）只有 √(0.9² + 0.9²) = 1.27，
+#   Ø2.3 过孔有 0.72、Ø4.0 沉头锥有 1.57 落到圆角外面（渲染图角上是锯齿缺口，自攻拧进去会把角撑裂）。
+#   x 动不了（底孔离内腔已是 1.6 的下限），只能往 y 里挪。要过孔完全在材料里：离圆心 ≥ R_OUT + 1.15 = 2.85；
+#   要沉头锥落在平面上：≥ R_OUT + 2.0 = 3.7 → √(0.9² + dy²) ≥ 3.7 → dy ≥ 3.6 → 离长边 ≥ 5.3。
+#   上限是充电灯的导光孔：LED1 在 y = 21.54，上面那颗螺丝不能挤过去（导光孔 Ø1.8 + 螺丝孔 Ø1.8，两个孔边至少留 0.4）。
+#   取 5.6：上面那颗 y = 23.84，离导光孔 0.50；下面那颗 y = 4.17，离 USB 沉台下沿 1.85；锥边离圆角 0.30
+SCREW_Y = 5.6
 # 11-19 第二版：只有左端加长、两颗竖螺丝；右端不加长，两颗螺丝从右端面横着拧进后盖上的凸台（右端挡块往上加粗）。
 #   右端不能用"舌头插槽"：挡块伸到 PCB 上表面以下 0.85、离 PCB 边只有 0.15，后盖最后 0.85 只能垂直放下，横着一动就撞 PCB
 #   RSCREW：(螺丝 y, 凸台 y 范围, 凸台左端 x)。凸台 5 宽、底孔四周留 1.65；x 从 54.0 起避开喇叭（x ≤ 53.8）；
@@ -66,6 +76,9 @@ TAPE = 1.15                                      # 屏和 PCB 之间（泡棉双
 # 电池下面最高的器件（Flash W25Q128JVSIQ，SOP-8 208mil，约 2.16）、间隙、电池厚。换 WSON-8（0.75）能薄 0.51，但烙铁焊不了，11-19 定用 SOP-8
 PARTS_H, BATT_GAP, BATT_T = 2.16, 0.3, 4.0
 R_OUT = 1.7                                      # 外壳竖棱圆角；内腔圆角 = R_OUT − WALL = 0.5（屏是直角，左端离内壁只有 0.2，圆角不能大于约 0.6）
+# 分体线（11-26）：离正面 1.2 的一条凹槽绕外壳一圈，深 0.35、高 0.6
+#   按键墙 2.2、其他墙 1.2，不做处理的话顶边在正面看比左右下宽一倍；这条线让四面统一读成"1.2 面框 + 一整块"
+SEAM_Z, SEAM_D = (1.2, 1.8), 0.35
 # 显示窗（规格书）：显示区 48.5 × 23.67，离非 FPC 端（左端）1.7、离两条长边 1.7；开窗每边比显示区大 0.2，外沿 45° 倒角
 DISP_W, DISP_H, DISP_EDGE, WIN_MARGIN, WIN_CHAMFER = 48.5, 23.67, 1.7, 0.2, 0.6
 # USB 口：9.3 × 3.6 跑道形，外沿倒角 0.3；USB 座高 3.2，口中心在 PCB 上表面以上 1.6
@@ -81,10 +94,11 @@ KEY_TIP_Y = 27.72                                # 推杆最外沿的 y（EDA �
 KEY_PRELOAD_GAP = 0.05                           # 按钮凸缘离推杆留的间隙
 # RESET / BOOT 不开针孔（11-17 定：要按就拆后盖）；轻触开关高度只用在碰撞检查 ★
 SW_TACT_H = 2.0
-# 喇叭出声孔：圆孔排成 ※ 形，在喇叭正中——中心一个，两条交叉斜线上每臂 arm 个（间距 pitch，角度 angle；0 就是正十字），
-# 四个空当里各一个圆点（离中心 dot_r）★ 拿到喇叭规格书再对出声口位置
-# 11-17：小孔打印效果不好，改成 5 个 ø2.4，排成 ×（中间一个、四个斜角各一个，离中心 3.6，孔之间留 1.2）；dot_r = 0 不要空当里的圆点
-SPK_MARK = {'d': 2.4, 'arm': 1, 'pitch': 3.6, 'angle': 45, 'dot_r': 0}
+# 喇叭出声孔（11-26 三版）：后盖上挖一块浅沉台，里面开 4 条长圆孔，做成"扬声器面板"。
+#   四角一圆孔太像打孔板；沉台让板材有层次，长圆孔出声面积也大（4 × 9.9 ≈ 40mm²，原来 5 个圆孔 22.6mm²）。
+#   喇叭 9 × 16：长圆孔 6.4 × 1.6（两头半圆 R0.8），4 条间距 3.0，整体 6.4 × 10.6，落在喇叭里；
+#   沉台 10.4 × 17.0、圆角 2.2、深 0.3（后盖还剩 1.2）。★ 拿到喇叭规格书再对出声口位置
+SPK_GRILLE = {'slot': (6.4, 1.6), 'pitch': 3.0, 'n': 4, 'panel': (10.4, 14.6), 'panel_r': 1.8, 'panel_d': 0.3}
 # 喇叭 9 × 16 × 4.5（粘在后盖内侧）、电池 402530：四角 / 两端的定位挡块高 0.8
 SPK = (44.8, 8.0, 53.8, 24.0)
 BATT = (7.5, 1.0, 37.5, 26.0)
@@ -142,7 +156,7 @@ IX0, IX1, IY0, IY1 = XW0 + WALL, XW1 - WALL, Y0 + WALL, Y1 - WALL_KEY
 Z_SHELL = Z_BATT1                   # 前壳墙顶：后盖盖在墙顶上
 R_IN = R_OUT - WALL
 # 螺丝位置：端块正中、离长边外表面和端面一样远
-SCREWS = [(X0 + SCREW_OUT, y) for y in (Y0 + SCREW_OUT, Y1 - SCREW_OUT)]
+SCREWS = [(X0 + SCREW_OUT, y) for y in (Y0 + SCREW_Y, Y1 - SCREW_Y)]
 PIN_TIP = PIN_TIP or E['holes'][0]['d'] - 0.3
 
 usb, led = PART['USB0'], PART['LED1']
@@ -176,7 +190,18 @@ def prism_y(y0, y1, pts):
 def front():
     outer = rbox(X0, Y0, X1, Y1, 0, Z_SHELL, R_OUT)
     outer = outer.faces('<Z').edges().chamfer(0.5).faces('>Z').edges().chamfer(0.3)   # 正面边用 45° 倒角（圆角贴着打印板那一圈会悬空）
-    s = outer.cut(rbox(IX0, IY0, IX1, IY1, FRAME, Z_TOP + 1, R_IN))
+    # 分体线：z = SEAM_Z 的一条槽绕外壳一圈（深 SEAM_D）。按键墙 2.2 比别的墙厚 1，正面看顶边那条"眉"比左右下宽一倍；
+    #   切成这条线以后，四面都读成"1.2 的面框 + 后面一整块"，顶边那块就变成了按键轨，不再像多出来的一条边。
+    #   只切顶面会在两个圆角处断头，所以整圈切；槽在 z 1.2～1.8，碰不到按键窝（z 3 起）、USB 沉台和导光孔
+    d = 0.5
+    seam = (rbox(X0 - d, Y0 - d, X1 + d, Y1 + d, SEAM_Z[0], SEAM_Z[1], R_OUT + d)
+            .cut(rbox(X0 + SEAM_D, Y0 + SEAM_D, X1 - SEAM_D, Y1 - SEAM_D, SEAM_Z[0] - 1, SEAM_Z[1] + 1, R_OUT - SEAM_D)))
+    s = outer.cut(seam)
+    # 亚克力沉台：整面内缩 ACRY_INSET 挖 ACRY_T + ACRY_GAP 深，板嵌进去和外形侧面平齐（板另切，不在这里出 STL）
+    if ACRY_T:
+        s = s.cut(rbox(X0 + ACRY_INSET, Y0 + ACRY_INSET, X1 - ACRY_INSET, Y1 - ACRY_INSET, -0.2, ACRY_T + ACRY_GAP, R_OUT - ACRY_INSET))
+        notes.append(f'亚克力沉台 {X1 - X0 - 2 * ACRY_INSET:.1f} × {Y1 - Y0 - 2 * ACRY_INSET:.2f} × 深 {ACRY_T + ACRY_GAP:.2f}（板 {ACRY_T} + 胶 {ACRY_GAP}），圆角 {R_OUT - ACRY_INSET:.1f}；窗口那圈剩 {FRAME - ACRY_T - ACRY_GAP:.2f}')
+    s = s.cut(rbox(IX0, IY0, IX1, IY1, FRAME, Z_TOP + 1, R_IN))
 
     # 显示窗：显示区 + 每边 0.2，外沿 45° 倒角
     ww, wh = DISP_W + 2 * WIN_MARGIN, DISP_H + 2 * WIN_MARGIN
@@ -205,10 +230,11 @@ def front():
     front_out = -usb['box'][0]
     notes.append(f'USB 口中心 y {usb["y"]:.2f}、z {zc:.2f}；座子前沿伸出板边 {front_out:.2f}，插口离外表面 {sx + GAP + WALL - front_out:.2f}（≤ 0.45 才插得到底）')
 
-    # 充电灯：端壁内侧挖薄（或开通孔）；左端块厚，挖一个 ø2 深孔到离外表面 LED_THIN
+    # 充电灯：端壁内侧挖薄（或开通孔）；左端块厚，挖一个 ø1.8 深孔到离外表面 LED_THIN
+    #   （11-26：原来 Ø2，和上面那颗螺丝孔只差 0.004 就贴上了；LED 本体 1.27 × 2.1、发光点更小，Ø1.8 够）
     lz = Z_PCBTOP + 0.4
     if LED_THIN:
-        s = s.cut(cq.Workplane('XY').add(cq.Solid.makeCylinder(1.0, IX0 - X0 - LED_THIN + 0.1, cq.Vector(IX0 + 0.1, led['y'], lz), cq.Vector(-1, 0, 0))))
+        s = s.cut(cq.Workplane('XY').add(cq.Solid.makeCylinder(0.9, IX0 - X0 - LED_THIN + 0.1, cq.Vector(IX0 + 0.1, led['y'], lz), cq.Vector(-1, 0, 0))))
     else:
         s = s.cut(cq.Workplane('XY').add(cq.Solid.makeCylinder(0.5, IX0 - X0 + 0.4, cq.Vector(IX0 + 0.2, led['y'], lz), cq.Vector(-1, 0, 0))))
 
@@ -475,20 +501,16 @@ def cover_inside(c):
         c = c.union(cyl(x, y, Z_PCBTOP, Z_BATT1 - 0.5, PIN_BODY))
         c = c.union(cyl(x, y, Z_PCBTOP - PIN_TIP_L + 0.25, Z_PCBTOP + 0.01, PIN_TIP))
         c = c.union(cone(x, y, Z_PCBTOP - PIN_TIP_L, Z_PCBTOP - PIN_TIP_L + 0.25, PIN_TIP - 0.5, PIN_TIP))
-    # 喇叭：圆孔排成 ※ 形，外沿小倒角；四角 L 形挡块
+    # 喇叭：外表面挖浅沉台，里面 4 条长圆孔；四角 L 形挡块
     sxc, syc = (SPK[0] + SPK[2]) / 2, (SPK[1] + SPK[3]) / 2
-    m = SPK_MARK
-    pts = [(0.0, 0.0)]
-    for k in range(4):
-        t = math.radians(m['angle'] + 90 * k)                    # 四条斜臂
-        pts += [(n * m['pitch'] * math.cos(t), n * m['pitch'] * math.sin(t)) for n in range(1, m['arm'] + 1)]
-        t = math.radians(m['angle'] + 45 + 90 * k)               # 臂和臂之间的空当
-        if m['dot_r']:
-            pts.append((m['dot_r'] * math.cos(t), m['dot_r'] * math.sin(t)))
-    for dx, dy in pts:
-        hx, hy = sxc + dx, syc + dy
-        c = c.cut(cyl(hx, hy, Z_BATT1 - 0.1, Z_TOP + 0.1, m['d'])).cut(cone(hx, hy, Z_TOP - 0.25, Z_TOP + 0.01, m['d'], m['d'] + 0.5))
-    notes.append(f'喇叭出声孔 {len(pts)} 个 ø{m["d"]}（※ 形）')
+    g = SPK_GRILLE
+    sw, sh = g['slot']
+    pw, ph = g['panel']
+    c = c.cut(rbox(sxc - pw / 2, syc - ph / 2, sxc + pw / 2, syc + ph / 2, Z_TOP - g['panel_d'], Z_TOP + 0.01, g['panel_r']))
+    for i in range(g['n']):
+        dy = syc + (i - (g['n'] - 1) / 2) * g['pitch']
+        c = c.cut(cq.Workplane('XY').workplane(offset=Z_BATT1 - 0.1).center(sxc, dy).slot2D(sw, sh).extrude(Z_TOP - Z_BATT1 + 0.3))
+    notes.append(f'喇叭面板 {pw} × {ph} 沉台 {g["panel_d"]}，里面 {g["n"]} 条 {sw} × {sh} 长圆孔（间距 {g["pitch"]}）')
     g, th, L = 0.15, 0.5, 2.5
     for xs, ys in ((0, 0), (1, 0), (0, 1), (1, 1)):
         x = SPK[2] + g if xs else SPK[0] - g
@@ -519,6 +541,9 @@ def cover_inside(c):
     for x in (BATT[0] - 0.2 - 0.6, BATT[2] + 0.2):
         for ya, yb in ((BATT[1] + 2, BATT[1] + 7), (BATT[3] - 7, BATT[3] - 2)):
             c = c.union(box(x, ya, Z_BATT1 - STOP_H, x + 0.6, yb, Z_BATT1 + 0.01))
+    # 加强筋（11-26）：后盖 1.5 厚、螺丝只在两端。中间大部分被电池（x 7.5～37.5）和喇叭（44.8～53.8）顶着，
+    #   只有电池右沿到喇叭左沿这 7.3mm 是悬空的——在这条缝里加一条竖筋（沿 y 贯通）撑住；左边那 10mm 有两根定位柱顶着，不用加
+    c = c.union(rbox(41.0 - 0.8, IY0 + 0.1, 41.0 + 0.8, IY1 - 0.1, Z_BATT1 - 0.8, Z_BATT1 + 0.01, 0.3))
     return c
 
 # ───────── 装配检查：假的屏、PCB、器件放进去，看和外壳有没有撞 ─────────
@@ -528,6 +553,20 @@ HEIGHT = {'USB0': 3.2, 'U4': 2.16, 'SW3': 1.65, 'SW6': 1.65, 'SW1': 1.65, 'BOOT'
 def key_channel_face():
     """侧按键竖槽的槽底 y：推杆外沿 + 0.1，但不能比舌片内表面还深"""
     return min(KEY_TIP_Y + 0.1, Y1 - 0.5)              # 推杆外沿 + 0.1，外面至少留 0.5
+
+def acrylic(z=0.0):
+    """亚克力面板（外面激光切，不出 STL）：外形 = 沉台 − 0.1 单边、1.0 厚、圆角 = 沉台圆角 − 0.1。
+    背面丝印白底，只有显示区（48.5 × 23.67）是透明窗 —— 返回 (整块板, 丝印层)：
+    整块板给半透明玻璃材质；丝印层是里侧 0.1 厚的一层，挖掉显示区，留 0.2 的白边，不透明白色"""
+    if not ACRY_T:
+        return None, None
+    a = ACRY_INSET + 0.1
+    z0, z1 = ACRY_GAP + z, ACRY_GAP + ACRY_T + z
+    cx, cy = -sx + DISP_EDGE + DISP_W / 2, PCB_H / 2
+    plate = rbox(X0 + a, Y0 + a, X1 - a, Y1 - a, z0, z1, R_OUT - a)
+    win = rbox(cx - DISP_W / 2, cy - DISP_H / 2, cx + DISP_W / 2, cy + DISP_H / 2, z0 - 0.1, z1 + 0.1, 0.6)
+    return plate.cut(win), rbox(cx - DISP_W / 2, cy - DISP_H / 2, cx + DISP_W / 2, cy + DISP_H / 2, z0, z1, 0.6)
+
 
 def part_h(p):
     """器件高度（mm，从 PCB 上表面算）：表里有的按表，没有的 0402 按 0.5、二极管 / MOS 按 1.1、其余阻容 0.8"""
