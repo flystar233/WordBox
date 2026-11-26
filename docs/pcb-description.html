@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>单词机主板 · 工程描述</title>
+<style>
+  body{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;line-height:1.7;color:#222;max-width:880px;margin:36px auto;padding:0 20px;background:#fff}
+  h1{font-size:23px;margin:0 0 6px}
+  .meta{color:#666;font-size:13px;margin:0 0 20px;border-bottom:1px solid #e5e5e5;padding-bottom:10px}
+  h2{font-size:17px;margin:26px 0 8px;padding-left:9px;border-left:4px solid #2f6f4f}
+  h3{font-size:14.5px;margin:14px 0 4px;color:#2f6f4f}
+  p,li{font-size:14px}
+  ul,ol{margin:5px 0 5px 22px;padding:0}
+  li{margin:2px 0}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13.5px}
+  th,td{border:1px solid #cfcfcf;padding:5px 9px;vertical-align:top}
+  th{background:#f4f6f5;text-align:left;font-weight:600}
+  pre{background:#f7f7f7;border:1px solid #e2e2e2;padding:11px;font-size:12.5px;line-height:1.45;overflow-x:auto;font-family:Consolas,"Courier New",monospace}
+  code{background:#f2f2f2;padding:1px 4px;font-size:13px;font-family:Consolas,monospace}
+  .note{background:#f7faf8;border-left:3px solid #9dbfae;padding:7px 11px;font-size:13.5px;margin:8px 0}
+</style>
+</head>
+<body>
+
+<h1>单词机主板</h1>
+<p class="meta">4 层 56 × 27 mm ｜ ESP32-C3 ｜ 2.13 寸反射屏 ｜ 2026-11-26 定版</p>
+
+<h2>一、这是什么</h2>
+<p>背单词用的小卡片机：2.13 寸反射屏出单词、音标和释义，三个侧键翻词，能念发音，锂电 + USB-C，Wi-Fi 同步词库。</p>
+<p>目标是充一次用半年，所以平时全深睡，只有翻词和发音那一会儿醒着。板子 56 × 27 mm、4 层、1.0 厚，装进 64.9 × 30.87 × 12.51 的壳里。</p>
+
+<h2>二、特色</h2>
+<ul>
+<li><b>充一次用半年</b>：深睡 22 µA，屏亮着也才 40 µA。240 mAh 电池，屏一直亮能撑 6 个月，一天亮两小时能撑 9 个月。</li>
+<li><b>屏常亮但几乎不费电</b>：反射式 LCD 不用背光，14 µA 就能一直显示，翻页走 4 线 SPI，不像墨水屏要等几秒。屏亮着进深睡时用 gpio hold 把 GPIO8 按住，画面留着、按一下就继续；30 分钟没动作才真断电。</li>
+<li><b>完全离线</b>：16 MB Flash 装词库、字库和 Opus 读音，不联网也能背；Wi-Fi 只在手动同步时开。</li>
+<li><b>一块板两种壳</b>：三颗侧键，或者一颗 TM-2023 拨杆，网络和 GPIO 都不动，外壳脚本加个 <code>--jog</code> 重新生成。</li>
+<li><b>好焊</b>：Flash 用 SOP-8 208mil，阻容 0402 / 0603，单面贴装，除了 C3 和充电芯片都不需要风枪。</li>
+<li><b>能复现</b>：原理图、PCB、外壳 STEP/STL、词库和读音的生成脚本都在仓库里；外壳是参数化画的，改个数就出新模型。</li>
+</ul>
+
+
+<h2>三、主要参数</h2>
+<table border="1" cellspacing="0" cellpadding="6">
+<tr><th style="width:70px">项目</th><th>说明</th></tr>
+<tr><td>屏</td><td>鱼鹰光电 2.13 寸全反射 TFT（ST7305，122×250，4 线 SPI）；模组 27.07 × 56.2 × 0.8，显示区 23.67 × 48.5；无背光，屏本身约 14 µA</td></tr>
+<tr><td>主控</td><td>ESP32-C3，QFN32，不带 Flash</td></tr>
+<tr><td>存储</td><td>W25Q128JVSIQ 16 MB，SOP-8 208mil（能烙铁焊）；同封装可换 GD25Q128ESIGR</td></tr>
+<tr><td>射频</td><td>40 MHz 晶振 + π 匹配（L2 2.7 nH / C24 1.2 pF）+ 贴片天线 RFANT5220110A0T</td></tr>
+<tr><td>按键</td><td>三颗 EVQPUC02K 侧按（上 / 菜单 / 下）；备选拨杆版用一颗 XKB TM-2023</td></tr>
+<tr><td>声音</td><td>GPIO21 SDM → RC 低通 → NS4150B → 9 × 16 × 4.5 喇叭</td></tr>
+<tr><td>供电</td><td>USB-C → SGM4056 充电 → 电源路径（RB168 + AO3401A）→ HE9073 → 3V3</td></tr>
+<tr><td>电池</td><td>402530，标称 300 mAh</td></tr>
+<tr><td>板子</td><td>56 × 27，4 层，板厚 1.0，过孔盖油；射频 50Ω、USB 90Ω 差分，下单要选阻抗控制</td></tr>
+<tr><td>整机</td><td>64.9 × 30.87 × 12.51；正面贴 1 mm 亚克力，按键凸出 1.2</td></tr>
+</table>
+
+<h2>四、框图</h2>
+<pre>USB-C ─ USBLC6 ─┬─ D+/D− ──────────────────────────── ESP32-C3 ─ π 匹配 ─ 贴片天线
+                └─ +5V ─┬─ SGM4056 ─ BAT ─ 电池（402530）    │
+                        │     └─ CHG# ─ 充电灯                ├─ 40 MHz 晶振
+                        │                                     ├─ 16 MB Flash（GPIO12～17，VDD_SPI 供电）
+                        └─ RB168 ─┬─ VSYS ─ HE9073 ── 3V3 ─┬─ C3
+                     BAT ─ AO3401A┘  │                      └─ Q2（GPIO8 控制）─ 屏（ST7305，SPI）
+                                     └─ NS4150B ─ 喇叭（输入 GPIO21 SDM → RC 低通；CTRL GPIO20）
+BAT ─ 分压 ─ VBAT_ADC</pre>
+
+<h2>五、电路</h2>
+<ul>
+<li><b>USB-C</b>：TYPEC-304A 插件座，居中放在左端面。D+/D− 过 USBLC6 做 ESD，VBUS 加一颗 SMF5.0A 钳位。</li>
+<li><b>充电</b>：SGM4056 线性充，CHG# 直接带左端面的充电灯，从端面透光，壳子不用另外开孔。</li>
+<li><b>电源路径</b>：插 USB 时系统走 RB168（5V → VSYS），电池那路被 AO3401A 断开，只充电；拔了由电池供 VSYS。HE9073 再把 VSYS 稳成 3V3。</li>
+<li><b>主控和 Flash</b>：ESP32-C3 在板子中间，40 MHz 晶振在它正下方（晶振下面各层不走线、四周打地孔）；Flash 接 GPIO12～17，六根线压在 3 mm 以内。</li>
+<li><b>射频</b>：C3 射频脚出来就是 π 匹配，然后共面波导到右下角的天线，两边密打地孔。</li>
+<li><b>屏</b>：FPC2 是 24P / 0.5 mm 上下双面接，装在贴屏那面；屏 FPC 在屏右端折 180° 插进来，最多插 1.3 mm。屏电源由 Q2 控制（GPIO8 低电平通电），上电默认断电；屏断电时 SPI 那几根脚要置低或设输入，不能上拉，会倒灌。</li>
+<li><b>按键</b>：SW1 / SW6 / SW3 = GPIO0 / 1 / 2，三颗都接深睡唤醒。备选拨杆版换成 TM-2023，网络和 GPIO 都不动。</li>
+<li><b>声音</b>：GPIO21 的 SDM 经 R17 / C27 低通进 NS4150B，CTRL（GPIO20）默认下拉，上电和深睡时功放是关的。</li>
+</ul>
+
+<h2>六、功耗</h2>
+<table border="1" cellspacing="0" cellpadding="6">
+<tr><th style="width:150px">状态</th><th style="width:180px">电流</th><th>说明</th></tr>
+<tr><td>深睡、屏断电</td><td>约 22 µA</td><td>C3 5 µA、保护板 13 µA、VBAT 分压 2 µA、其余漏电 2 µA</td></tr>
+<tr><td>深睡、屏亮着</td><td>约 40 µA</td><td>屏 14 µA，加 Q2 栅极上拉 3.3 µA</td></tr>
+<tr><td>翻词</td><td>20～25 mA，0.1～0.2 s</td><td>一天 300 次约 0.3 mAh</td></tr>
+<tr><td>念单词</td><td>80～150 mA，约 1 s</td><td>一天 100 次约 3 mAh</td></tr>
+<tr><td>Wi-Fi 同步</td><td>约 80 mA，5～10 s</td><td>只在手动同步时开</td></tr>
+</table>
+<p>按 240 mAh 可用算：屏一直亮能撑 6 个月，一天亮两小时能撑 9 个月。</p>
+<div class="note">不加硬件电源开关，长按软关机；电池低于 3.4 V 提示充电再软关机；低于 3.6 V 不开 Wi-Fi，发射那一下容易掉电重启。</div>
+
+<h2>七、GPIO</h2>
+<table border="1" cellspacing="0" cellpadding="6">
+<tr><th style="width:100px">GPIO</th><th style="width:190px">用途</th><th>说明</th></tr>
+<tr><td>0 / 1 / 2</td><td>SW1 上 / SW6 菜单 / SW3 下</td><td>深睡唤醒；GPIO2 是 strapping，R14 10k 上拉</td></tr>
+<tr><td>3</td><td>VBAT_ADC</td><td>1M / 1M 分压，C5 100nF 贴脚</td></tr>
+<tr><td>4 / 5 / 6 / 7 / 10</td><td>屏 SDI / SCLK / CS / D-C / RST</td><td>按 FPC 脚序排，走线不交叉</td></tr>
+<tr><td>8</td><td>屏电源开关</td><td>低电平通电；strapping，R11 1M 上拉，上电默认断电</td></tr>
+<tr><td>9</td><td>BOOT</td><td>R13 10k 上拉；按住 BOOT 再按 RESET 进下载</td></tr>
+<tr><td>18、19</td><td>USB D−、D+</td><td>下载和调试</td></tr>
+<tr><td>20</td><td>功放 CTRL</td><td>高电平工作，R15 10k 下拉</td></tr>
+<tr><td>21</td><td>音频 SDM</td><td>经 R17 / C27 低通进功放</td></tr>
+</table>
+<p>能用的 IO 是 0～10、18～21；11 是 VDD_SPI，12～17 给 Flash；只有 0～5 能深睡唤醒，ADC 只用 ADC1。</p>
+<p><b>屏 FPC（24P）</b>：5、15、16 脚接屏 3V3（Q2 之后），各一颗 1 µF；10～14 是 RST、D-C、CS、SCLK、SDI（GPIO10、7、6、5、4）；17 脚地；18、20、21、22、24 是电荷泵输出，各接 1 µF 到地，容值还要照规格书核。</p>
+
+<h2>八、板子怎么画的</h2>
+<table border="1" cellspacing="0" cellpadding="6">
+<tr><th style="width:110px">层</th><th>用途</th></tr>
+<tr><td>L1 元件面</td><td>器件；USB、Flash、屏 SPI、射频这些快信号，不换层</td></tr>
+<tr><td>L2</td><td>整层地，不分割</td></tr>
+<tr><td>L3</td><td>电源：3V3 大块，VSYS、+5V、屏 3V3</td></tr>
+<tr><td>L4 贴屏面</td><td>FPC2；按键、ADC、RESET/BOOT、GPIO8、功放 CTRL、SDM 和模拟音频这些慢信号</td></tr>
+</table>
+<ul>
+<li><b>左端</b>：USB-C 居中，ESD/TVS 挨着放；充电灯在 USB 上方、从端面透光；BOOT 在 USB 下面；左上角是 BT−/BT+ 焊盘，定位孔 H1、H2 在左边上下两个角。</li>
+<li><b>电池下面</b>：电源部分在左上，Flash 在 C3 左边，功放在 C3 上面，晶振在 C3 正下方。这块最高的器件是 Flash，2.16，跟电池留 0.3。</li>
+<li><b>顶边</b>：三颗侧键 x ≈ 14.5 / 28.0 / 41.5，间距 13.5，推杆伸出板边 0.7。</li>
+<li><b>右端</b>：屏的电容一列在 FPC2 正上方；Q2 和 SPK± 在右上；RESET 在右下；天线在右下角，净空 9.5 × 5。</li>
+</ul>
+<ul>
+<li>USB 差分沿底边直连 C3，等长、不换层。</li>
+<li>射频从匹配到天线走共面波导，两侧密打地孔；晶振下面不走线；音频和 SDM 绕开晶振；功放输出两根并排、短、远离天线。</li>
+<li>定位孔 H1 (2.67, 24.84)、H2 (2.67, 2.49)，ø2.2 非金属化，禁布圈 ø3.6，靠后盖两根柱子定位。</li>
+<li>USB 是插件座，脚会穿到贴屏面，焊完得剪平磨平，不然顶屏。FPC 座插拔寿命 20 次左右，调好后两端点 UV 胶。</li>
+</ul>
+
+<h2>九、关键器件</h2>
+<table border="1" cellspacing="0" cellpadding="6">
+<tr><th style="width:70px">位号</th><th style="width:220px">器件</th><th>封装</th></tr>
+<tr><td>U3</td><td>ESP32-C3</td><td>QFN-32 5×5</td></tr>
+<tr><td>U4</td><td>W25Q128JVSIQ 16 MB</td><td>SOIC-8 208mil</td></tr>
+<tr><td>U1</td><td>SGM4056-6.8 充电</td><td>DFN-8 2×2</td></tr>
+<tr><td>U2</td><td>HE9073A33M5R LDO</td><td>SOT-23-5</td></tr>
+<tr><td>U6</td><td>NS4150B 功放</td><td>MSOP-8</td></tr>
+<tr><td>D1</td><td>USBLC6-2SC6</td><td>SOT-23-6</td></tr>
+<tr><td>D2 / D3</td><td>RB168MM-40TR / SMF5.0A</td><td>SOD-123FL</td></tr>
+<tr><td>Q1 / Q2</td><td>AO3401A P-MOS</td><td>SOT-23</td></tr>
+<tr><td>X1</td><td>X322540MPB4SI 40 MHz</td><td>OSC-SMD 3.2×2.5</td></tr>
+<tr><td>U5</td><td>RFANT5220110A0T 天线</td><td>5.2×2.0</td></tr>
+<tr><td>USB0</td><td>TYPEC-304A-ACP16O</td><td>USB-C 16P 插件</td></tr>
+<tr><td>FPC2</td><td>GT-F0508SR10-24S0101</td><td>FPC 24P / 0.5 mm</td></tr>
+<tr><td>SW1/3/6</td><td>EVQPUC02K 侧按</td><td>3.5×2.9 贴片</td></tr>
+<tr><td>BOOT/RESET</td><td>ZX-QC34-2TPDZ 轻触</td><td>3.9×3.0 贴片</td></tr>
+</table>
+<p>全板 74 个贴装位号，加 2 个定位孔、4 个引线焊盘（BT±、SPK±）。阻容以 0402 / 0603 为主。</p>
+
+<h2>十、打样和装配</h2>
+<ul>
+<li>4 层、板厚 1.0、过孔盖油、阻抗控制。</li>
+<li>焊接顺序：热风焊 C3 和充电芯片 → 上电测 3V3、充电、深睡电流 → 烙铁焊三个侧键（EVQPUC02K 怕热风）→ 功放拖焊 → 最后焊 FPC2。</li>
+<li>屏 FPC 折 180° 插到底，两端点 UV 胶；FPC 座上下双面接，别插反。</li>
+<li>电池 402530 焊 BT±，喇叭 9 × 16 × 4.5 焊 SPK±、粘在后盖内侧。</li>
+</ul>
+
+<h2>十一、还没定的</h2>
+<ul>
+<li>晶振负载电容、π 匹配的实际取值，等打样实测。</li>
+<li>屏电荷泵电容容值、NS4150B 的 Bypass 和增益电阻，还要对一遍典型应用图。</li>
+<li>FPC2 的 1 脚方向要核，反了就是第 25−n 脚对屏第 n 脚。</li>
+<li>深睡电流、电池实际容量、天线在屏下面的效率、喇叭对 Wi-Fi 的影响、音频底噪，都要上机测。</li>
+<li>已知取舍：C5、C19、C20 离电源脚 7～8，功放输入阻容离 U6 8～13，先这样，打样后看纹波和底噪再决定改不改。</li>
+<li>DRC 还没跑。</li>
+</ul>
+
+<h2>十二、版本</h2>
+<ul>
+<li>11-17 首版打样。</li>
+<li>11-26 PCB2 定版：改回三按键（3 × EVQPUC02K）、R15 改 10k、HE9073 和 NS4150B 脚位核对；拨杆版留在 PCB1。</li>
+</ul>
+
+</body>
+</html>

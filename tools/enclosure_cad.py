@@ -81,6 +81,9 @@ R_OUT = 1.7                                      # 外壳竖棱圆角；内腔�
 SEAM_Z, SEAM_D = (1.2, 1.8), 0.35
 # 显示窗（规格书）：显示区 48.5 × 23.67，离非 FPC 端（左端）1.7、离两条长边 1.7；开窗每边比显示区大 0.2，外沿 45° 倒角
 DISP_W, DISP_H, DISP_EDGE, WIN_MARGIN, WIN_CHAMFER = 48.5, 23.67, 1.7, 0.2, 0.6
+# 11-26（实装）：左边（USB 端）面框只有 6.8、右边 9.2，屏幕装进去时窗口左边能看到 LCD 边上一线黑白。
+#   窗口左边往回收 WIN_GROW_L = 1.0（面框加宽 1），右边不动；亚克力丝印窗同步收，保持 0.2 白边。
+WIN_GROW_L = 1.0
 # USB 口：9.3 × 3.6 跑道形，外沿倒角 0.3；USB 座高 3.2，口中心在 PCB 上表面以上 1.6
 USB_W, USB_D, USB_CH = 9.3, 3.6, 0.3
 LED_THIN = 0.42                                  # 充电灯：内侧挖到只剩这么厚（白色 / 本色 PLA、PETG 透光）；None = 开 ø1.0 通孔
@@ -94,11 +97,13 @@ KEY_TIP_Y = 27.72                                # 推杆最外沿的 y（EDA �
 KEY_PRELOAD_GAP = 0.05                           # 按钮凸缘离推杆留的间隙
 # RESET / BOOT 不开针孔（11-17 定：要按就拆后盖）；轻触开关高度只用在碰撞检查 ★
 SW_TACT_H = 2.0
-# 喇叭出声孔（11-26 三版）：后盖上挖一块浅沉台，里面开 4 条长圆孔，做成"扬声器面板"。
-#   四角一圆孔太像打孔板；沉台让板材有层次，长圆孔出声面积也大（4 × 9.9 ≈ 40mm²，原来 5 个圆孔 22.6mm²）。
-#   喇叭 9 × 16：长圆孔 6.4 × 1.6（两头半圆 R0.8），4 条间距 3.0，整体 6.4 × 10.6，落在喇叭里；
-#   沉台 10.4 × 17.0、圆角 2.2、深 0.3（后盖还剩 1.2）。★ 拿到喇叭规格书再对出声口位置
-SPK_GRILLE = {'slot': (6.4, 1.6), 'pitch': 3.0, 'n': 4, 'panel': (10.4, 14.6), 'panel_r': 1.8, 'panel_d': 0.3}
+# 喇叭出声孔（11-26 四版）：不要沉台了，就在 1.5 厚的后盖平板上开 4 条长圆孔。
+#   三版是"外表面挖 10.4 × 14.6 × 0.3 浅沉台 + 4 条孔"，实打发现缝外面糊成一圈毛边：后盖外表面朝下打，
+#   那个沉台翻过来就是朝下的 0.3 深洞，盖在洞上的 1.2 面板成了悬空首层（还被 4 条孔切成 2.0 宽的外框和 1.4 宽的筋），
+#   PETG 的料在半空卷起来被喷头拖着走。沉台只影响外观，去掉以后首层是完整一块。
+#   缝高同时从 1.6 收到 1.4（实物看着太宽）：孔 6.4 × 1.4（两头半圆 R0.7），4 条间距 3.0，整体 6.4 × 10.4，
+#   出声面积 4 × 8.54 ≈ 34mm²（原来 5 个圆孔 22.6mm²），落在 9 × 16 的喇叭里。★ 拿到喇叭规格书再对出声口位置
+SPK_GRILLE = {'slot': (6.4, 1.4), 'pitch': 3.0, 'n': 4}
 # 喇叭 9 × 16 × 4.5（粘在后盖内侧）、电池 402530：四角 / 两端的定位挡块高 0.8
 SPK = (44.8, 8.0, 53.8, 24.0)
 BATT = (7.5, 1.0, 37.5, 26.0)
@@ -203,15 +208,16 @@ def front():
         notes.append(f'亚克力沉台 {X1 - X0 - 2 * ACRY_INSET:.1f} × {Y1 - Y0 - 2 * ACRY_INSET:.2f} × 深 {ACRY_T + ACRY_GAP:.2f}（板 {ACRY_T} + 胶 {ACRY_GAP}），圆角 {R_OUT - ACRY_INSET:.1f}；窗口那圈剩 {FRAME - ACRY_T - ACRY_GAP:.2f}')
     s = s.cut(rbox(IX0, IY0, IX1, IY1, FRAME, Z_TOP + 1, R_IN))
 
-    # 显示窗：显示区 + 每边 0.2，外沿 45° 倒角
-    ww, wh = DISP_W + 2 * WIN_MARGIN, DISP_H + 2 * WIN_MARGIN
-    cx = -sx + DISP_EDGE + DISP_W / 2              # 显示区靠左端（非 FPC 端）
+    # 显示窗：显示区 + 每边 0.2，外沿 45° 倒角；左边面框再收 WIN_GROW_L（实装时盖住屏幕边上的黑白）
+    ww, wh = DISP_W + 2 * WIN_MARGIN - WIN_GROW_L, DISP_H + 2 * WIN_MARGIN
+    cx = -sx + DISP_EDGE + DISP_W / 2 + WIN_GROW_L / 2     # 显示区靠左端（非 FPC 端）；左边面框加宽 → 窗口中心右移半格
     cy = PCB_H / 2
     c = WIN_CHAMFER + 0.2
     win = (cq.Workplane('XY').workplane(offset=-0.2).center(cx, cy).rect(ww + 2 * c, wh + 2 * c)
            .workplane(offset=c).rect(ww, wh).loft())
     s = s.cut(win).cut(box(cx - ww / 2, cy - wh / 2, -0.1, cx + ww / 2, cy + wh / 2, FRAME + 0.1))
-    notes.append(f'显示窗 {ww:.2f} × {wh:.2f}，中心 x {cx:.2f}（比屏中心往左偏 {PCB_W / 2 - cx:.2f}）')
+    notes.append(f'显示窗 {ww:.2f} × {wh:.2f}，中心 x {cx:.2f}；左右面框 {cx - ww / 2 - X0:.2f} / {X1 - cx - ww / 2:.2f}'
+                 f'（左边按实装多收了 {WIN_GROW_L:.2f}，不然屏幕边上会露出一线黑白）')
 
     # USB 口：跑道形，外沿倒角（先在端块上挖沉台，沉台底 = 原来的墙外表面）
     zc = Z_PCBTOP + 1.6
@@ -501,16 +507,15 @@ def cover_inside(c):
         c = c.union(cyl(x, y, Z_PCBTOP, Z_BATT1 - 0.5, PIN_BODY))
         c = c.union(cyl(x, y, Z_PCBTOP - PIN_TIP_L + 0.25, Z_PCBTOP + 0.01, PIN_TIP))
         c = c.union(cone(x, y, Z_PCBTOP - PIN_TIP_L, Z_PCBTOP - PIN_TIP_L + 0.25, PIN_TIP - 0.5, PIN_TIP))
-    # 喇叭：外表面挖浅沉台，里面 4 条长圆孔；四角 L 形挡块
+    # 喇叭：外表面不挖沉台（四版，朝下打印时那块面板会变成悬空首层、打糊），直接在 1.5 厚的平板上开 4 条长圆孔
     sxc, syc = (SPK[0] + SPK[2]) / 2, (SPK[1] + SPK[3]) / 2
     g = SPK_GRILLE
     sw, sh = g['slot']
-    pw, ph = g['panel']
-    c = c.cut(rbox(sxc - pw / 2, syc - ph / 2, sxc + pw / 2, syc + ph / 2, Z_TOP - g['panel_d'], Z_TOP + 0.01, g['panel_r']))
     for i in range(g['n']):
         dy = syc + (i - (g['n'] - 1) / 2) * g['pitch']
         c = c.cut(cq.Workplane('XY').workplane(offset=Z_BATT1 - 0.1).center(sxc, dy).slot2D(sw, sh).extrude(Z_TOP - Z_BATT1 + 0.3))
-    notes.append(f'喇叭面板 {pw} × {ph} 沉台 {g["panel_d"]}，里面 {g["n"]} 条 {sw} × {sh} 长圆孔（间距 {g["pitch"]}）')
+    notes.append(f'喇叭孔：{g["n"]} 条 {sw} × {sh} 长圆孔（间距 {g["pitch"]}），出声面积约 '
+                 f'{g["n"] * ((sw - sh) * sh + math.pi * (sh / 2) ** 2):.0f}mm²，平板上直接开、不做沉台')
     g, th, L = 0.15, 0.5, 2.5
     for xs, ys in ((0, 0), (1, 0), (0, 1), (1, 1)):
         x = SPK[2] + g if xs else SPK[0] - g
@@ -525,18 +530,23 @@ def cover_inside(c):
     # 右端挡块：x 从 PCB 右边沿 + 0.15 到后盖边，z 从后盖内表面伸到 PCB 贴屏面以上 0.15；朝 PCB 那条底边倒角 0.4，合盖时不刮 PCB
     zb = RSTOP_Z or Z_PCB + 0.15
     xa, xb = PCB_W + RSTOP_GAP, IX1 - 0.1
+    xa_boss = min(r[2] for r in RSCREW)        # 螺丝凸台左端（54.0），补强块要从这儿连着凸台
     for yc in RSTOP_YC:
         ya, yb = yc - RSTOP_W / 2, yc + RSTOP_W / 2
         fin = rbox(xa, ya, xb, yb, zb, Z_BATT1 + 0.01, 0.4)
         fin = fin.union(box(PCB_W - RSTOP_TOE, ya, Z_PCBTOP, xa + 0.2, yb, Z_PCBTOP + 0.8))   # 脚尖：压住 PCB 上表面右边沿
         toe_x = PCB_W - RSTOP_TOE                  # 脚尖上面（打印时是下面）补一个 45° 斜撑，不悬空
         fin = fin.union(prism_y(ya, yb, [(toe_x, Z_PCBTOP + 0.79), (xa + 0.2, Z_PCBTOP + 0.79), (xa + 0.2, Z_PCBTOP + 0.8 + (xa + 0.2 - toe_x))]))
+        # 11-26（打印）：挡块比螺丝凸台低 2.16，打印时是整块后盖上两个 2×2 的孤岛（一层才 4mm²、1～2 秒就打完），
+        #   PETG 顶上被喷头拖成毛团（实打照片：两根柱子下半截好看，顶上全是钩子）。把凸台在挡块这段往下延，
+        #   离 PCB 上表面留 0.2，孤岛从 2.16 高降到 0.85 高；挡块和 PCB 边的接触面、凸台强度都不动。
+        fin = fin.union(box(xa_boss, ya, Z_PCBTOP + 0.2, xb, yb, Z_BATT1 + 0.01))
         root = (cq.Workplane('XY').workplane(offset=Z_BATT1 - 1.0).center((xa + xb) / 2, yc).rect(xb - xa, RSTOP_W)
                 .workplane(offset=1.01).rect(xb - xa, RSTOP_ROOT).loft())
         fin = fin.union(root).cut(prism_y(ya - 0.1, yb + 0.1, [(xa - 0.01, zb - 0.01), (xa + 0.4, zb - 0.01), (xa - 0.01, zb + 0.4)]))
         c = c.union(fin)
     notes.append(f'右端挡块（薄片）{xb - xa:.2f} × {RSTOP_W}，x {xa:.2f}～{xb:.2f}（离 PCB {RSTOP_GAP}），z {zb:.2f}～{Z_BATT1:.2f}，y 中心 ' + '、'.join(str(y) for y in RSTOP_YC)
-                 + f'；脚尖伸进 PCB 上表面 {RSTOP_TOE}，压住右端')
+                 + f'；脚尖伸进 PCB 上表面 {RSTOP_TOE}，压住右端；挡块这一段凸台往下延到 z {Z_PCBTOP + 0.2:.2f}（离 PCB 0.2），打印孤岛只剩 0.85 高')
     # 电池：两端各两块挡块（长边离托条太近，不放）
     for x in (BATT[0] - 0.2 - 0.6, BATT[2] + 0.2):
         for ya, yb in ((BATT[1] + 2, BATT[1] + 7), (BATT[3] - 7, BATT[3] - 2)):
@@ -556,16 +566,18 @@ def key_channel_face():
 
 def acrylic(z=0.0):
     """亚克力面板（外面激光切，不出 STL）：外形 = 沉台 − 0.1 单边、1.0 厚、圆角 = 沉台圆角 − 0.1。
-    背面丝印白底，只有显示区（48.5 × 23.67）是透明窗 —— 返回 (整块板, 丝印层)：
-    整块板给半透明玻璃材质；丝印层是里侧 0.1 厚的一层，挖掉显示区，留 0.2 的白边，不透明白色"""
+    背面丝印白底，除透明窗（47.5 × 23.67，左边比显示区多盖 WIN_GROW_L）全部印白 —— 返回 (整块板, 丝印层)：
+    整块板给半透明玻璃材质；丝印层是里侧 0.1 厚的一层，挖掉透明窗，比外壳窗口留 0.2 白边，不透明白色"""
     if not ACRY_T:
         return None, None
     a = ACRY_INSET + 0.1
     z0, z1 = ACRY_GAP + z, ACRY_GAP + ACRY_T + z
-    cx, cy = -sx + DISP_EDGE + DISP_W / 2, PCB_H / 2
+    cx = -sx + DISP_EDGE + DISP_W / 2 + WIN_GROW_L / 2       # 跟外壳窗口同心（左边面框加宽 1mm）
+    cy = PCB_H / 2
+    ww = DISP_W - WIN_GROW_L
     plate = rbox(X0 + a, Y0 + a, X1 - a, Y1 - a, z0, z1, R_OUT - a)
-    win = rbox(cx - DISP_W / 2, cy - DISP_H / 2, cx + DISP_W / 2, cy + DISP_H / 2, z0 - 0.1, z1 + 0.1, 0.6)
-    return plate.cut(win), rbox(cx - DISP_W / 2, cy - DISP_H / 2, cx + DISP_W / 2, cy + DISP_H / 2, z0, z1, 0.6)
+    win = rbox(cx - ww / 2, cy - DISP_H / 2, cx + ww / 2, cy + DISP_H / 2, z0 - 0.1, z1 + 0.1, 0.6)
+    return plate.cut(win), rbox(cx - ww / 2, cy - DISP_H / 2, cx + ww / 2, cy + DISP_H / 2, z0, z1, 0.6)
 
 
 def part_h(p):
