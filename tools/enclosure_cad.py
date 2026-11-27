@@ -29,10 +29,12 @@ PCB_W, PCB_H, PCB_T = E['board']['w'], E['board']['h'], 1.0
 
 # ── 尺寸参数（mm）──
 SCR_W, SCR_H, SCR_T = 56.2, 27.07, 0.8          # 屏模组
-WALL, GAP, FRAME, COVER = 1.2, 0.2, 1.6, 1.5     # 壁厚、屏到内壁的间隙、面框、后盖
+WALL, GAP, FRAME, COVER = 1.2, 0.2, 1.7, 1.5     # 壁厚、屏到内壁的间隙、面框、后盖
 # 面框 1.2 → 1.6（11-26）：正面贴 1mm 亚克力、挖 1.05 沉台（板厚 + 0.05 胶层），窗口那圈只剩 0.55；
 #   1.2 的话只剩 0.15，一层都不到。代价是整机厚 0.4（12.11 → 12.51）
-ACRY_T, ACRY_GAP, ACRY_INSET = 1.0, 0.05, 1.0    # 亚克力板厚、胶层、沉台离外形内缩（让开 0.5 的前沿倒角）
+# 11-27：胶从 0.05 手工 UV 胶改成 0.15 双面胶（3M 9495LE 或同类），厂家按 TAPE_CUTOUT 模切贴好；
+#   不削窗口那圈（保持 0.55），而是面框再加 0.1 → 1.7，整机厚 12.51 → 12.61，前壳要重打验证。
+ACRY_T, ACRY_GAP, ACRY_INSET = 1.0, 0.15, 1.0    # 亚克力板厚、双面胶厚、沉台离外形内缩（让开 0.5 的前沿倒角）
 # 侧按键：三个单独按钮（11-19 起翘板键废弃）。推杆已经伸进墙里约 0.5，按键那面墙加厚到 2.2 才放得下"凸缘 + 行程"。
 #   墙外皮 BTN_SKIN 开孔，按钮头 BTN_CAP（x × z）从孔里伸出去、凸出外壳 BTN_PROUD；凸缘 BTN_FL 比孔大一圈，卡在墙内侧挖的窝里，
 #   凸缘背面离推杆 KEY_PRELOAD_GAP。按钮从里面塞进孔，装好屏和 PCB 后推杆挡着，掉不出来。孔、窝都比按钮大 BTN_CLR（单边）
@@ -571,7 +573,7 @@ def acrylic(z=0.0):
     if not ACRY_T:
         return None, None
     a = ACRY_INSET + 0.1
-    z0, z1 = ACRY_GAP + z, ACRY_GAP + ACRY_T + z
+    z0, z1 = z, ACRY_T + z            # 板正面和外壳正面平齐，双面胶在板后面（ACRY_GAP）
     cx = -sx + DISP_EDGE + DISP_W / 2 + WIN_GROW_L / 2       # 跟外壳窗口同心（左边面框加宽 1mm）
     cy = PCB_H / 2
     ww = DISP_W - WIN_GROW_L
