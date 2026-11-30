@@ -15,8 +15,10 @@
 
 #include "driver/gpio.h"
 #include "esp_flash.h"
+#include "esp_rom_gpio.h"
 #include "esp_sleep.h"
 #include "esp_timer.h"
+#include "soc/gpio_sig_map.h"
 
 #include "board.h"
 #include "font8x8.h"
@@ -49,14 +51,11 @@ static int take_key() {
     return -1;
 }
 
+// 计时期间只收货不打断：存一个键，图案照常走完，键在后面的主循环里执行。
 static void wait_ms(uint32_t ms) {
-    if (g_pending >= 0) return;
     uint32_t t = millis();
     while (millis() - t < ms) {
-        if (Serial.available()) {
-            g_pending = Serial.read();
-            return;
-        }
+        if (g_pending < 0 && Serial.available()) g_pending = Serial.read();
         delay(10);
     }
 }
@@ -419,12 +418,18 @@ static void sdm_level(int value) {
     sdm_channel_set_pulse_density(s_sdm, (int8_t)value);
 }
 
+// del_channel 不会把 GPIO 从 SDM 输出矩阵上摘下来，手动接回普通 GPIO 输出。
+static void sdm_detach_pin() {
+    esp_rom_gpio_connect_out_signal(PIN_AUD, SIG_GPIO_OUT_IDX, false, false);
+}
+
 static void sdm_end() {
     if (!s_sdm) return;
     sdm_channel_set_pulse_density(s_sdm, 0);
     sdm_channel_disable(s_sdm);
     sdm_del_channel(s_sdm);
     s_sdm = nullptr;
+    sdm_detach_pin();
 }
 #else
 static bool sdm_begin() {
@@ -442,7 +447,15 @@ static void sdm_level(int value) {
     sigmadelta_set_duty(SIGMADELTA_CHANNEL_0, value);
 }
 
-static void sdm_end() { sigmadelta_set_duty(SIGMADELTA_CHANNEL_0, 0); }
+static void sdm_detach_pin() {
+    esp_rom_gpio_connect_out_signal(PIN_AUD, SIG_GPIO_OUT_IDX, false, false);
+}
+
+// 老驱动没有反初始化：停掉波形后把脚接回普通 GPIO。
+static void sdm_end() {
+    sigmadelta_set_duty(SIGMADELTA_CHANNEL_0, 0);
+    sdm_detach_pin();
+}
 #endif
 
 static void play_tone(int freq, int ms, int amp) {
