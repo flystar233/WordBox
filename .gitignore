@@ -9,3 +9,7 @@ data/audio/listen.html
 # Python
 __pycache__/
 *.pyc
+
+# 本机 Claude Code 权限白名单：含本机绝对路径，不入库
+.claude/settings.local.json
+.claude/
