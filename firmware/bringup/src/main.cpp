@@ -171,7 +171,7 @@ static const char *reset_name(esp_reset_reason_t reason) {
 
 static void help() {
     Serial.println();
-    Serial.println("命令: a全部  f Flash  v电池  d屏幕  p屏电源  s喇叭  k按键  w Wi-Fi");
+    Serial.println("命令: a全部  f Flash读写往返  v电池  d屏幕  p屏电源  s喇叭  k按键  w Wi-Fi");
     Serial.println("      z深睡(侧键唤醒)  r旋转  i反色  m SPI模式0/3  h帮助");
     Serial.println("充电红灯和 RESET 不进 GPIO：插 USB 时左端红灯亮=在充电；按 RESET 会重开。");
     Serial.println("画面方向不对按 r，实心块转到左上角为止。对比度差改 st7305.cpp 里的 C0。");
@@ -188,7 +188,9 @@ static void report_wake() {
     Serial.println();
 }
 
-static void test_flash() {
+// rw = false 只读 ID 和容量，不擦写；自动流程走这个。
+// rw = true 额外做末尾 4KB 的擦写往返（有备份回写），按 f 才跑。
+static void test_flash(bool rw) {
     uint32_t id = 0;
     esp_err_t err = esp_flash_read_id(NULL, &id);
     if (err != ESP_OK) {
@@ -219,6 +221,17 @@ static void test_flash() {
     }
     if (configured != phys) {
         Serial.println("[WARN] 编译配置的 Flash 大小和芯片不一致，检查 platformio.ini");
+    }
+
+    if (!rw) {
+        if (!known) {
+            Serial.println("[WARN] flash 能读，但 JEDEC 不是 W25Q128 / GD25Q128");
+            snprintf(g_flash, sizeof g_flash, "FLASH WARN");
+            return;
+        }
+        Serial.println("[PASS] flash（只读，按 f 做读写往返）");
+        snprintf(g_flash, sizeof g_flash, "FLASH OK");
+        return;
     }
 
     uint32_t off = phys - 4096;
@@ -560,7 +573,7 @@ static void test_wifi() {
             idx[m++] = i;
         } else {
             int weak = 0;
-            for (int k = 1; k < m; k++) {
+            for (int k = 0; k < m; k++) {
                 if (WiFi.RSSI(idx[k]) < WiFi.RSSI(idx[weak])) weak = k;
             }
             if (rssi > WiFi.RSSI(idx[weak])) idx[weak] = i;
@@ -592,7 +605,7 @@ static void show_summary() {
 }
 
 static void run_all() {
-    test_flash();
+    test_flash(false);
     test_battery();
     test_display();
     test_audio();
@@ -603,7 +616,8 @@ static void run_all() {
 }
 
 static void sleep_now() {
-    Serial.println("[INFO] 进入深睡。USB 会断，按上 / 菜单 / 下唤醒，然后重新打开监视器");
+    Serial.println("[INFO] 进入深睡。USB 会断，按上或菜单唤醒，然后重新打开监视器");
+    Serial.println("[INFO] 别用「下」唤醒：GPIO2 是 strapping，按住唤醒时可能进不了正常启动");
     Serial.flush();
     st7305_off();
     pinMode(PIN_AMP_EN, OUTPUT);
@@ -650,7 +664,7 @@ static void handle(char c) {
         break;
     case 'f':
     case 'F':
-        test_flash();
+        test_flash(true);
         show_summary();
         break;
     case 'v':
