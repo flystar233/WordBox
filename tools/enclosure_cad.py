@@ -572,7 +572,7 @@ def acrylic(z=0.0):
     整块板给半透明玻璃材质；丝印层是里侧 0.1 厚的一层，挖掉透明窗，比外壳窗口留 0.2 白边，不透明白色"""
     if not ACRY_T:
         return None, None
-    a = ACRY_INSET + 0.1
+    a = ACRY_INSET + 0.15                    # 比沉台每边小 0.15：激光切 ±0.1 的公差也塞得进
     z0, z1 = z, ACRY_T + z            # 板正面和外壳正面平齐，双面胶在板后面（ACRY_GAP）
     cx = -sx + DISP_EDGE + DISP_W / 2 + WIN_GROW_L / 2       # 跟外壳窗口同心（左边面框加宽 1mm）
     cy = PCB_H / 2

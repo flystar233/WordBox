@@ -4,21 +4,21 @@
   docs/acrylic-preview.svg 预览图（尺寸、边距、图层说明）
 
 尺寸和 tools/enclosure_cad.py 同一套（正视图：屏朝自己、按键边朝上，USB 在右端；原点在板左下角，单位 mm）：
-  外壳沉台 62.9 × 28.87 R0.7；板 = 沉台每边 -0.1 → 62.7 × 28.67 R0.6，厚 1.0
+  外壳沉台 62.9 × 28.87 R0.7；板 = 沉台每边 -0.15 → 62.6 × 28.57 R0.55，厚 1.0（间隙 0.15，激光切 ±0.1 也好装）
   透明窗 47.5 × 23.67 R0.6（比外壳显示窗 47.9 × 24.07 每边小 0.2，白边盖住窗口切边）
   窗口中心在壳坐标 (26.35, 13.5)；板左下角在壳坐标 (-4.3, -0.335)
   正视时 x 是翻过来的（USB 端在右），换成板坐标：
-  → 窗口 (8.30, 2.00)..(55.80, 25.67)：
-    左边距 8.30 · 右边距 6.90（USB 端）· 下边距 2.00 · 上边距 3.00
+  → 窗口 (8.25, 1.95)..(55.75, 25.62)：
+    左边距 8.25 · 右边距 6.85（USB 端）· 下边距 1.95 · 上边距 2.95
 背面丝印：除透明窗以外全部印白（白墨 3 遍，不透光）。DXF 是正视图，背面印刷让厂家镜像。
 固定：0.15mm 双面胶（3M 9495LE 或同类），厂家按 TAPE_CUTOUT 模切并贴好；胶外边比板外形内缩 0.3。
 """
 import math, os
 
 # ── 板（= 沉台每边 -0.1）──
-W, H, R = 62.7, 28.67, 0.6
+W, H, R = 62.6, 28.57, 0.55
 # ── 透明窗（板坐标，左下角）──
-WIN_X0, WIN_Y0 = 8.30, 2.00
+WIN_X0, WIN_Y0 = 8.25, 1.95
 WIN_W, WIN_H, WIN_R = 47.5, 23.67, 0.6
 WIN_X1, WIN_Y1 = WIN_X0 + WIN_W, WIN_Y0 + WIN_H
 # ── 背胶（0.15 双面胶，厂家按 TAPE_CUTOUT 模切）──
@@ -113,7 +113,7 @@ def preview_svg():
 
     # 标题
     t(MX, 42, '亚克力面板 · 正视图（从正面看，USB 在右）', 22, INK, 'start', 700)
-    t(MX, 64, '62.7 × 28.67 × 1.0 mm · 四角 R0.6 · 透明 PMMA · 背面丝印白框', 13, SUB)
+    t(MX, 64, f'{W} × {H} × 1.0 mm · 四角 R{R} · 透明 PMMA · 背面丝印白框', 13, SUB)
 
     # 阴影 + 板
     o.append(f'<rect x="{MX + 4}" y="{MY + 5}" width="{W * S}" height="{H * S}" rx="{R * S}" fill="#000" opacity=".10"/>')
@@ -132,18 +132,18 @@ def preview_svg():
 
     # 窗口尺寸（蓝色，画在窗口内）
     xc, yc = px((WIN_X0 + WIN_X1) / 2), py((WIN_Y0 + WIN_Y1) / 2)
-    dim_h(px(WIN_X0), px(WIN_X1), wy + WIN_H * S - 18, '47.5', WINC)
-    dim_v(px(WIN_X1) - 18, wy, py(WIN_Y0), '23.67', WINC)
+    dim_h(px(WIN_X0), px(WIN_X1), wy + WIN_H * S - 18, f'{WIN_W}', WINC)
+    dim_v(px(WIN_X1) - 18, wy, py(WIN_Y0), f'{WIN_H}', WINC)
 
     # 外形尺寸
-    dim_h(MX, MX + W * S, MY + H * S + 26, '62.7')
-    dim_v(MX + W * S + 30, MY, MY + H * S, '28.67')
+    dim_h(MX, MX + W * S, MY + H * S + 26, f'{W}')
+    dim_v(MX + W * S + 30, MY, MY + H * S, f'{H}')
 
     # 边距标注（窗口 → 板边）
-    t(px(WIN_X0 / 2), py(WIN_Y1) - 6, '8.30', 10, DIM, 'middle')
-    t(px((WIN_X1 + W) / 2), py(WIN_Y1) - 6, '6.90', 10, DIM, 'middle')
-    t(px((WIN_X0 + WIN_X1) / 2), py(WIN_Y0) + 13, '下 2.00', 10, DIM, 'middle')
-    t(px((WIN_X0 + WIN_X1) / 2), py(WIN_Y1) - 10, '上 3.00', 10, DIM, 'middle')
+    t(px(WIN_X0 / 2), py(WIN_Y1) - 6, f'{WIN_X0:.2f}', 10, DIM, 'middle')
+    t(px((WIN_X1 + W) / 2), py(WIN_Y1) - 6, f'{W - WIN_X1:.2f}', 10, DIM, 'middle')
+    t(px((WIN_X0 + WIN_X1) / 2), py(WIN_Y0) + 13, f'下 {WIN_Y0:.2f}', 10, DIM, 'middle')
+    t(px((WIN_X0 + WIN_X1) / 2), py(WIN_Y1) - 10, f'上 {H - WIN_Y1:.2f}', 10, DIM, 'middle')
 
     # USB 端标记
     o.append(f'<path d="M{MX + W * S + 18:.2f},{py(H / 2):.2f}h14" stroke="{INK}" stroke-width="1"/>')
@@ -151,12 +151,12 @@ def preview_svg():
 
     # 角落半径引线
     o.append(f'<path d="M{MX + 2:.2f},{MY + 2:.2f}L{MX - 26:.2f},{MY - 18:.2f}" stroke="{DIM}" stroke-width="0.7"/>')
-    t(MX - 28, MY - 20, 'R0.6', 10, DIM, 'end')
+    t(MX - 28, MY - 20, f'R{R}', 10, DIM, 'end')
 
     # 说明
     y0 = MY + H * S + 58
-    t(MX, y0, '透明窗 47.5 × 23.67，四角 R0.6；白框 = 板背面除透明窗全部印白（白墨 3 遍，不透光）。', 12, INK)
-    t(MX, y0 + 20, '边距：左 8.30 · 右 6.90（USB 端）· 下 2.00 · 上 3.00。图纸为正视图，背面印刷请厂家镜像。', 12, SUB)
+    t(MX, y0, f'透明窗 {WIN_W} × {WIN_H}，四角 R{WIN_R}；白框 = 板背面除透明窗全部印白（白墨 3 遍，不透光）。', 12, INK)
+    t(MX, y0 + 20, f'边距：左 {WIN_X0:.2f} · 右 {W - WIN_X1:.2f}（USB 端）· 下 {WIN_Y0:.2f} · 上 {H - WIN_Y1:.2f}。图纸为正视图，背面印刷请厂家镜像。', 12, SUB)
     t(MX, y0 + 40, '背胶：0.15mm 双面胶（3M 9495LE 或同类），厂家按 TAPE_CUTOUT 模切并贴好；胶外边比板外形内缩 0.3。', 12, SUB)
 
     # 图例
