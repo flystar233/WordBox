@@ -1,0 +1,77 @@
+{
+  "schema": "pcba-program-state-v1",
+  "project_id": "word-card",
+  "updated_at": "2026-11-27T09:00:15.673210+00:00",
+  "stages": {
+    "product_definition": {
+      "status": "PASS",
+      "evidence": [
+        "README.md (v0.4, 2026-11-27) §1 参数 / §2 框图 / §4 功耗 / §5 GPIO",
+        "docs/pcb-description.html + docs/pcb-description.docx §三～§六 参数、框图、功耗、GPIO、叠层",
+        "README.md §8 BOM (位号+型号+封装)",
+        "README.md §10 待定 ★ open items (研发/实测)"
+      ]
+    },
+    "sourcing": {
+      "status": "USER_REVIEW",
+      "evidence": [
+        ".pcba-workflow/sourcing-review.md (verdict USER_REVIEW)",
+        "live LCSC/JLC unreachable at review time; stock/price mostly UNVERIFIED",
+        "8 design-critical substitution decisions pending user"
+      ]
+    },
+    "circuit": {
+      "status": "USER_REVIEW",
+      "evidence": [
+        ".pcba-workflow/circuit-review.md (USER_REVIEW, 0 BLOCKER, 9 MAJOR)",
+        "tools/schematic.js connectivity check: 78 parts, 55 nets, no orphans (both variants)",
+        "node tools/build.js OK"
+      ]
+    },
+    "schematic_visual": {
+      "status": "PASS",
+      "evidence": [
+        ".pcba-workflow/schematic-visual.md (PASS with minor: sheet 2 power-path gate wiring)",
+        "8 sheets rendered to PNG and visually audited; connectivity unchanged by review (review-only)"
+      ]
+    },
+    "placement": {
+      "status": "BLOCKED",
+      "evidence": []
+    },
+    "routing": {
+      "status": "BLOCKED",
+      "evidence": [
+        "no DRC/copper/netlist in repo: .pcba-workflow/layout-review.md"
+      ]
+    },
+    "manufacturing_release": {
+      "status": "BLOCKED",
+      "evidence": []
+    },
+    "assembly_placement": {
+      "status": "BLOCKED",
+      "evidence": []
+    },
+    "order": {
+      "status": "BLOCKED",
+      "evidence": []
+    }
+  },
+  "artifacts": {},
+  "risks": [],
+  "approvals": {
+    "design_critical_substitution": "PENDING",
+    "assembly_placement": "PENDING",
+    "final_price": "PENDING",
+    "payment": "PENDING"
+  },
+  "approval_evidence": {
+    "design_critical_substitution": [],
+    "assembly_placement": [],
+    "final_price": [],
+    "payment": []
+  },
+  "manual_browser_edits_present": false,
+  "invalidation_log": []
+}
