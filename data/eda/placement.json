@@ -1,8 +1,8 @@
 {
  "source": {
-  "xlsx": "PickAndPlace_PCB2_2026_11_26.xlsx",
-  "pdf": "PCB_PCB2_2026-11-26.pdf",
-  "imported": "2026-11-26"
+  "xlsx": "PickAndPlace_PCB2_2026_11_27.xlsx",
+  "pdf": "PCB_PCB2_2026-11-27.pdf",
+  "imported": "2026-11-27"
  },
  "board": {
   "w": 56.0,
@@ -113,51 +113,6 @@
     8.59,
     7.01,
     18.23
-   ]
-  },
-  {
-   "ref": "SW1",
-   "device": "EVQPUC02K",
-   "footprint": "SW-SMD_EVQPUD02K",
-   "x": 41.549,
-   "y": 24.858,
-   "rot": 90,
-   "side": "T",
-   "box": [
-    38.15,
-    22.96,
-    44.9,
-    27.72
-   ]
-  },
-  {
-   "ref": "SW3",
-   "device": "EVQPUC02K",
-   "footprint": "SW-SMD_EVQPUD02K",
-   "x": 14.498,
-   "y": 24.858,
-   "rot": 90,
-   "side": "T",
-   "box": [
-    11.1,
-    22.96,
-    17.85,
-    27.72
-   ]
-  },
-  {
-   "ref": "SW6",
-   "device": "EVQPUC02K",
-   "footprint": "SW-SMD_EVQPUD02K",
-   "x": 28.02,
-   "y": 24.858,
-   "rot": 90,
-   "side": "T",
-   "box": [
-    24.62,
-    22.96,
-    31.37,
-    27.72
    ]
   },
   {
@@ -1091,21 +1046,6 @@
    ]
   },
   {
-   "ref": "R15",
-   "device": "0603WAF1002T5E",
-   "footprint": "R0603",
-   "x": 25.166,
-   "y": 15.714,
-   "rot": 0,
-   "side": "T",
-   "box": [
-    23.68,
-    14.96,
-    26.61,
-    16.43
-   ]
-  },
-  {
    "ref": "R18",
    "device": "0603WAF1003T5E",
    "footprint": "R0603",
@@ -1118,6 +1058,66 @@
     11.53,
     26.61,
     13.01
+   ]
+  },
+  {
+   "ref": "R15",
+   "device": "FRC0603F1002TS",
+   "footprint": "R0603",
+   "x": 25.126,
+   "y": 15.677,
+   "rot": 180,
+   "side": "T",
+   "box": [
+    23.64,
+    14.92,
+    26.57,
+    16.4
+   ]
+  },
+  {
+   "ref": "SW2",
+   "device": "EVQPUC02K",
+   "footprint": "SW-SMD_EVQPUD02K",
+   "x": 41.509,
+   "y": 24.821,
+   "rot": 90,
+   "side": "T",
+   "box": [
+    38.11,
+    22.93,
+    44.86,
+    27.68
+   ]
+  },
+  {
+   "ref": "SW4",
+   "device": "EVQPUC02K",
+   "footprint": "SW-SMD_EVQPUD02K",
+   "x": 14.458,
+   "y": 24.821,
+   "rot": 90,
+   "side": "T",
+   "box": [
+    11.06,
+    22.93,
+    17.81,
+    27.68
+   ]
+  },
+  {
+   "ref": "SW5",
+   "device": "EVQPUC02K",
+   "footprint": "SW-SMD_EVQPUD02K",
+   "x": 28.047,
+   "y": 24.821,
+   "rot": 90,
+   "side": "T",
+   "box": [
+    24.65,
+    22.93,
+    31.4,
+    27.68
    ]
   }
  ],

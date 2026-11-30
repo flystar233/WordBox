@@ -237,7 +237,7 @@ def main():
     acts = scene()
     cx = (ec.X0 + ec.X1) / 2
     cy, cz = (ec.Y0 + ec.Y1) / 2, ec.Z_TOP / 2
-    sw = ec.PART['SW6'] if KEY3 else ec.PART['SW1']     # 三按键版看中间的菜单键
+    sw = ec.PART['SW5'] if KEY3 else ec.PART['SW1']     # 三按键版看中间的菜单键
     # 正面：拿在手里的样子（按键边在上），从左上方斜看，看得到屏、上边的开关
     render(acts, f'render-{SHOT}-front.png', (cx + 1, cy + 1, cz), (0.32, 0.66, -1.0), 118, (0, 1, 0))
     # 背面：绕竖轴翻过来，按键边还在上；后盖、喇叭孔、四颗螺丝

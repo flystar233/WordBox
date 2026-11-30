@@ -27,7 +27,7 @@
 
 <h2>一、这是什么</h2>
 <p>背单词用的小卡片机：2.13 寸反射屏出单词、音标和释义，三个侧键翻词，能念发音，锂电 + USB-C，Wi-Fi 同步词库。</p>
-<p>目标是充一次用半年，所以平时全深睡，只有翻词和发音那一会儿醒着。板子 56 × 27 mm、4 层、1.0 厚，装进 64.9 × 30.87 × 12.51 的壳里。</p>
+<p>目标是充一次用半年，所以平时全深睡，只有翻词和发音那一会儿醒着。板子 56 × 27 mm、4 层、1.2 厚，装进 64.9 × 30.87 × 12.81 的壳里。</p>
 
 <h2>二、特色</h2>
 <ul>
@@ -46,13 +46,13 @@
 <tr><td>屏</td><td>鱼鹰光电 2.13 寸全反射 TFT（ST7305，122×250，4 线 SPI）；模组 27.07 × 56.2 × 0.8，显示区 23.67 × 48.5；无背光，屏本身约 14 µA</td></tr>
 <tr><td>主控</td><td>ESP32-C3，QFN32，不带 Flash</td></tr>
 <tr><td>存储</td><td>W25Q128JVSIQ 16 MB，SOP-8 208mil（能烙铁焊）；同封装可换 GD25Q128ESIGR</td></tr>
-<tr><td>射频</td><td>40 MHz 晶振 + π 匹配（L2 2.7 nH / C24 1.2 pF）+ 贴片天线 RFANT5220110A0T</td></tr>
+<tr><td>射频</td><td>40 MHz 晶振 + π 匹配（L2 2.7 nH，两侧 C24 / C25 各 1.2 pF）+ 贴片天线 RFANT5220110A0T</td></tr>
 <tr><td>按键</td><td>三颗 EVQPUC02K 侧按（上 / 菜单 / 下）；备选拨杆版用一颗 XKB TM-2023</td></tr>
 <tr><td>声音</td><td>GPIO21 SDM → RC 低通 → NS4150B → 9 × 16 × 4.5 喇叭</td></tr>
 <tr><td>供电</td><td>USB-C → SGM4056 充电 → 电源路径（RB168 + AO3401A）→ HE9073 → 3V3</td></tr>
 <tr><td>电池</td><td>402530，标称 300 mAh</td></tr>
-<tr><td>板子</td><td>56 × 27，4 层，板厚 1.0，过孔盖油；射频 50Ω、USB 90Ω 差分，下单要选阻抗控制</td></tr>
-<tr><td>整机</td><td>64.9 × 30.87 × 12.51；正面贴 1 mm 亚克力，按键凸出 1.2</td></tr>
+<tr><td>板子</td><td>56 × 27，4 层，板厚 1.2，过孔盖油；射频 50Ω、USB 90Ω 差分，下单要选阻抗控制</td></tr>
+<tr><td>整机</td><td>64.9 × 30.87 × 12.81；正面贴 1 mm 亚克力，按键凸出 1.2</td></tr>
 </table>
 
 <h2>四、框图</h2>
@@ -73,7 +73,7 @@ BAT ─ 分压 ─ VBAT_ADC</pre>
 <li><b>主控和 Flash</b>：ESP32-C3 在板子中间，40 MHz 晶振在它正下方（晶振下面各层不走线、四周打地孔）；Flash 接 GPIO12～17，六根线压在 3 mm 以内。</li>
 <li><b>射频</b>：C3 射频脚出来就是 π 匹配，然后共面波导到右下角的天线，两边密打地孔。</li>
 <li><b>屏</b>：FPC2 是 24P / 0.5 mm 上下双面接，装在贴屏那面；屏 FPC 在屏右端折 180° 插进来，最多插 1.3 mm。屏电源由 Q2 控制（GPIO8 低电平通电），上电默认断电；屏断电时 SPI 那几根脚要置低或设输入，不能上拉，会倒灌。</li>
-<li><b>按键</b>：SW1 / SW6 / SW3 = GPIO0 / 1 / 2，三颗都接深睡唤醒。备选拨杆版换成 TM-2023，网络和 GPIO 都不动。</li>
+<li><b>按键</b>：SW2 / SW5 / SW4 = GPIO0 / 1 / 2，三颗都接深睡唤醒。备选拨杆版换成 TM-2023，网络和 GPIO 都不动。</li>
 <li><b>声音</b>：GPIO21 的 SDM 经 R17 / C27 低通进 NS4150B，CTRL（GPIO20）默认下拉，上电和深睡时功放是关的。</li>
 </ul>
 
@@ -92,7 +92,7 @@ BAT ─ 分压 ─ VBAT_ADC</pre>
 <h2>七、GPIO</h2>
 <table border="1" cellspacing="0" cellpadding="6">
 <tr><th style="width:100px">GPIO</th><th style="width:190px">用途</th><th>说明</th></tr>
-<tr><td>0 / 1 / 2</td><td>SW1 上 / SW6 菜单 / SW3 下</td><td>深睡唤醒；GPIO2 是 strapping，R14 10k 上拉</td></tr>
+<tr><td>0 / 1 / 2</td><td>SW2 上 / SW5 菜单 / SW4 下</td><td>深睡唤醒；GPIO2 是 strapping，R14 10k 上拉</td></tr>
 <tr><td>3</td><td>VBAT_ADC</td><td>1M / 1M 分压，C5 100nF 贴脚</td></tr>
 <tr><td>4 / 5 / 6 / 7 / 10</td><td>屏 SDI / SCLK / CS / D-C / RST</td><td>按 FPC 脚序排，走线不交叉</td></tr>
 <tr><td>8</td><td>屏电源开关</td><td>低电平通电；strapping，R11 1M 上拉，上电默认断电</td></tr>
@@ -140,14 +140,14 @@ BAT ─ 分压 ─ VBAT_ADC</pre>
 <tr><td>U5</td><td>RFANT5220110A0T 天线</td><td>5.2×2.0</td></tr>
 <tr><td>USB0</td><td>TYPEC-304A-ACP16O</td><td>USB-C 16P 插件</td></tr>
 <tr><td>FPC2</td><td>GT-F0508SR10-24S0101</td><td>FPC 24P / 0.5 mm</td></tr>
-<tr><td>SW1/3/6</td><td>EVQPUC02K 侧按</td><td>3.5×2.9 贴片</td></tr>
+<tr><td>SW2/4/5</td><td>EVQPUC02K 侧按</td><td>3.5×2.9 贴片</td></tr>
 <tr><td>BOOT/RESET</td><td>ZX-QC34-2TPDZ 轻触</td><td>3.9×3.0 贴片</td></tr>
 </table>
 <p>全板 74 个贴装位号，加 2 个定位孔、4 个引线焊盘（BT±、SPK±）。阻容以 0402 / 0603 为主。</p>
 
 <h2>十、打样和装配</h2>
 <ul>
-<li>4 层、板厚 1.0、过孔盖油、阻抗控制。</li>
+<li>4 层、板厚 1.2、过孔盖油、阻抗控制。</li>
 <li>焊接顺序：热风焊 C3 和充电芯片 → 上电测 3V3、充电、深睡电流 → 烙铁焊三个侧键（EVQPUC02K 怕热风）→ 功放拖焊 → 最后焊 FPC2。</li>
 <li>屏 FPC 折 180° 插到底，两端点 UV 胶；FPC 座上下双面接，别插反。</li>
 <li>电池 402530 焊 BT±，喇叭 9 × 16 × 4.5 焊 SPK±、粘在后盖内侧。</li>

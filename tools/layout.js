@@ -9,7 +9,7 @@ const path = require('path');
 // 两个版本（三按键版是主版本）：三按键版读 placement.json → docs/layout.svg；TM-2023 拨杆版读 placement_jog.json → docs/layout-jog.svg
 const VARIANTS = {
   main: { file: 'placement.json', out: 'layout.svg', name: '', note: {},
-    top: '顶边：三个侧按键 SW3、SW6、SW1：下、菜单、上（拿在手里时按键边朝上，左右翻过来：从左到右是上、菜单、下）' },
+    top: '顶边：三个侧按键 SW4、SW5、SW2：下、菜单、上（拿在手里时按键边朝上，左右翻过来：从左到右是上、菜单、下）' },
   jog: { file: 'placement_jog.json', out: 'layout-jog.svg', name: 'TM-2023 拨杆版',
     note: { SW1: 'TM-2023 侧拨开关（立创 C318951）：拿在手里左拨 = 上（KEY3）、按下 = 菜单（KEY2）、右拨 = 下（KEY1）；外框含伸出顶边的拨杆', R14: 'GPIO2 上拉 10k（strapping，KEY1）' },
     top: '顶边：右上角是 SW1 侧拨开关 TM-2023，拨杆伸出板边（拿在手里时在上边靠左）：左拨上、按下菜单、右拨下' }
@@ -48,7 +48,7 @@ function make(key) {
     C32: '功放 Bypass（2 脚）1µF', C30: '功放电源 VSYS 10µF', C31: '功放电源 VSYS 1µF', R17: '音频 SDM 低通 1k', C27: '音频 SDM 低通 10nF',
     R18: '功放 CTRL（GPIO20）下拉 10k', 'SPK−': '喇叭 −（插件长圆孔，焊喇叭线）', 'SPK+': '喇叭 +（插件长圆孔，焊喇叭线）',
     Q2: 'AO3401A 屏电源开关', R10: 'Q2 栅极串联 10k', R11: 'GPIO8 上拉 1M（strapping + Q2 栅极上拉）', C16: 'Q2 软启动 10nF',
-    SW3: '侧按键"下"（GPIO2）★ 按位置对应，EDA 里核对网络', SW6: '侧按键"菜单"（GPIO1）★', SW1: '侧按键"上"（GPIO0）★'
+    SW4: '侧按键"下"（GPIO2）★ 按位置对应，EDA 里核对网络', SW5: '侧按键"菜单"（GPIO1）★', SW2: '侧按键"上"（GPIO0）★'
   };
   const catOf = ref => /^(USB|FPC)/.test(ref) ? 'conn' : ref === 'U5' ? 'ant' : /^(U|Q)\d/.test(ref) ? 'ic' : /^D\d/.test(ref) ? 'dio'
     : /^X\d/.test(ref) ? 'xtal' : /^LED/.test(ref) ? 'led' : /^(SW|BOOT|RESET)/.test(ref) ? 'sw' : /^(BT|SPK)/.test(ref) ? 'pad' : 'pas';
@@ -65,7 +65,7 @@ function make(key) {
 
   // 区域（EDA 里没有，按外壳和厚度方案画）：[文字, x0, y0, x1, y1, 样式]
   const fpc = P.find(p => p[0] === 'FPC2');
-  const BATT = [7.5, 1.0, 37.5, 26.0];                 // 402530（30 × 25）：左边让开 USB 座（高 3.2，外框到 x 7.01），右边到 RESET、SW1 之前
+  const BATT = [7.5, 1.0, 37.5, 26.0];                 // 402530（30 × 25）：左边让开 USB 座（高 3.2，外框到 x 7.01），右边到 RESET、SW2 之前
   const SPK = [44.8, 8.0, 53.8, 24.0];                 // 喇叭 9 × 16 × 4.5，粘在后盖内侧
   const Z = [
     ['电池投影 402530（粘在后盖内侧；下面最高是 Flash 约 2.16mm）', ...BATT, 'batt'],
@@ -87,7 +87,7 @@ function make(key) {
   // 1. 定位孔禁布圈里不能有器件；2. 电池下面不能有高于 2.46mm（Flash 2.16 + 间隙 0.3）的器件；
   // 3. 喇叭下面（离板约 1.96）不能有高于 1.9mm 的器件；4. 只有 USB 座和侧按键可以伸出板边
   // 侧按键 EVQPUC02K 的外框含两端焊盘，本体只有中间 4.7mm 宽，查喇叭时按本体算；TM-2023 按外框算
-  const TALL = { USB0: 3.2, BOOT: 2.0, RESET: 2.0, SW3: 1.65, SW6: 1.65, SW1: 1.65, D1: 1.45, U2: 1.45, FPC2: 0 };   // 高于 1.4mm 的器件（FPC2 在贴屏面，不算）
+  const TALL = { USB0: 3.2, BOOT: 2.0, RESET: 2.0, SW2: 1.65, SW4: 1.65, SW5: 1.65, D1: 1.45, U2: 1.45, FPC2: 0 };   // 高于 1.4mm 的器件（FPC2 在贴屏面，不算）
   const body = p => /^SW\d$/.test(p[0]) && /EVQ/.test(p[9]) ? [p[2] - 2.35, p[8][1], p[2] + 2.35, p[8][3]] : p[8];
   const hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   const clash = [];

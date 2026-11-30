@@ -25,7 +25,7 @@ JOG = '--jog' in sys.argv
 E = json.load(open(os.path.join(ROOT, 'data', 'eda', 'placement_jog.json' if JOG else 'placement.json'), encoding='utf-8'))
 PART = {p['ref']: p for p in E['parts']}
 PAD = {q['ref']: q for q in E['pads']}
-PCB_W, PCB_H, PCB_T = E['board']['w'], E['board']['h'], 1.0
+PCB_W, PCB_H, PCB_T = E['board']['w'], E['board']['h'], 1.2       # 板厚（11-27 改 1.2，原来 1.0）
 
 # ── 尺寸参数（mm）──
 SCR_W, SCR_H, SCR_T = 56.2, 27.07, 0.8          # 屏模组
@@ -69,7 +69,7 @@ SCREW_Y = 5.6
 RSCREW = [(6.25, (3.75, 8.75), 54.0), (19.4, (16.9, 21.9), 54.0)]
 RSCREW_BELOW = 1.65                              # 底孔下面留的厚度
 RSCREW_DROP = 2.6                                # 横螺丝中心在后盖内表面以下多少（沉头孔 ø4.0 上沿离墙顶外倒角还有 0.3）
-USB_POCKET, USB_POCKET_R = (13.0, 7.4), 2.5     # USB-C 插头外壳一般 12 × 6.5 以内
+USB_POCKET, USB_POCKET_R = (12.0, 6.4), 2.5     # USB-C 插头外壳一般 12 × 6.5 以内（11-29 每边收 0.5，13 × 7.4 → 12 × 6.4，实装太松）
 COVER_LIP = (0.8, 1.0)                           # 后盖底面沿两条长墙内侧往下伸的边（厚、高），让后盖边和前壳对齐
 # 右端 FPC 翻折占的长度、滑入式装配的余量。屏 + PCB 靠右 SLIDE + GAP 放下去时，USB 座前沿（伸出板边 1.36）要离左端墙内侧 ≥ 0.1，
 # 所以 SLIDE ≥ 1.36 − 0.3 + 0.1 − 0.2 ≈ 0.96（原来 0.7 不够，往下放时座子会刮墙）
@@ -167,7 +167,7 @@ SCREWS = [(X0 + SCREW_OUT, y) for y in (Y0 + SCREW_Y, Y1 - SCREW_Y)]
 PIN_TIP = PIN_TIP or E['holes'][0]['d'] - 0.3
 
 usb, led = PART['USB0'], PART['LED1']
-KEYS = [] if JOG else [('SW3', 'dot'), ('SW6', 'bar'), ('SW1', 'dot')]   # 布局坐标从左到右：下、菜单、上（拿在手里左右反过来）；拨杆版没有按钮
+KEYS = [] if JOG else [('SW4', 'dot'), ('SW5', 'bar'), ('SW2', 'dot')]   # 布局坐标从左到右：下、菜单、上（拿在手里左右反过来）；拨杆版没有按钮
 notes = []
 
 def box(x0, y0, z0, x1, y1, z1):
@@ -559,7 +559,7 @@ def cover_inside(c):
     return c
 
 # ───────── 装配检查：假的屏、PCB、器件放进去，看和外壳有没有撞 ─────────
-HEIGHT = {'USB0': 3.2, 'U4': 2.16, 'SW3': 1.65, 'SW6': 1.65, 'SW1': 1.65, 'BOOT': SW_TACT_H, 'RESET': SW_TACT_H, 'D1': 1.45, 'U2': 1.45,
+HEIGHT = {'USB0': 3.2, 'U4': 2.16, 'SW2': 1.65, 'SW4': 1.65, 'SW5': 1.65, 'SW1': 1.65, 'BOOT': SW_TACT_H, 'RESET': SW_TACT_H, 'D1': 1.45, 'U2': 1.45,
           'U1': 0.75, 'U3': 0.9, 'U5': 1.1, 'U6': 1.1, 'X1': 0.9, 'LED1': 1.1}
 
 def key_channel_face():
@@ -603,14 +603,14 @@ def dummies(dx=0.0):
         if JOG and p['ref'] == 'SW1':                # TM-2023：方形底座 + 扇形外壳 + 拨杆 ★
             out['SW1'] = jog_switch(dx)[0].union(jog_sweep(dx))   # 底座 + 拨柄转动扫过的范围（偏保守）
             continue
-        if p['ref'] in ('SW3', 'SW6', 'SW1'):        # 本体 4.7 宽在板内；伸出板边的只有推杆（约 2.5 宽）★
+        if p['ref'] in ('SW2', 'SW4', 'SW5'):        # 本体 4.7 宽在板内；伸出板边的只有推杆（约 2.5 宽）★
             kz = Z_PCBTOP + KEY_ZC
             out[p['ref']] = box(p['x'] - 2.35 + dx, b[1], Z_PCBTOP, p['x'] + 2.35 + dx, PCB_H, Z_PCBTOP + 1.65).union(
                 box(p['x'] - 1.25 + dx, PCB_H - 0.01, kz - 0.6, p['x'] + 1.25 + dx, KEY_TIP_Y, kz + 0.6))
             continue
         hgt = part_h(p)
         # 外框比本体大一圈（含焊盘、丝印）；侧按键外框往外伸的部分按推杆算，其余器件缩 0.2 当本体
-        k = 0 if p['ref'] in ('SW3', 'SW6', 'SW1', 'USB0') else 0.2
+        k = 0 if p['ref'] in ('SW2', 'SW4', 'SW5', 'SW1', 'USB0') else 0.2
         out[p['ref']] = box(b[0] + k + dx, b[1] + k, Z_PCBTOP, b[2] - k + dx, b[3] - k, Z_PCBTOP + hgt)
     if dx == 0:
         out['电池'] = box(BATT[0], BATT[1], Z_BATT0, BATT[2], BATT[3], Z_BATT1)
@@ -680,8 +680,8 @@ def doc_figure(shell, c, btns, d, path):
     comp = lambda objs: cq.Compound.makeCompound([o.val() if hasattr(o, 'val') else o for o in objs])
     front_all, whole = comp([shell] + btns), comp([shell, c] + btns)
     whole_scr = comp([shell, c, d['屏']] + btns)            # 整机正面带上屏，显示窗里不会透出后盖
-    # 剖面：过中间按键（SW6；拨杆版过拨杆 SW1）切一片 0.05 厚，带上屏、PCB、开关、电池，从 +x 看（左 = 下边长墙，右 = 按键墙，下 = 面框）
-    kref = 'SW1' if JOG else 'SW6'
+    # 剖面：过中间按键（SW5；拨杆版过拨杆 SW1）切一片 0.05 厚，带上屏、PCB、开关、电池，从 +x 看（左 = 下边长墙，右 = 按键墙，下 = 面框）
+    kref = 'SW1' if JOG else 'SW5'
     kx = PART[kref]['x']
     lever_out = PART['SW1']['box'][3] - Y1 if JOG else BTN_PROUD
     slab = box(kx - 0.025, Y0 - 1, -1, kx + 0.025, Y1 + 3, Z_TOP + 1)
