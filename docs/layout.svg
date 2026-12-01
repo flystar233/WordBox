@@ -20,9 +20,6 @@
 <g><title>U4（W25Q128JVSIQ，SOIC-8_L5.3-W5.3-P1.27-LS8.0-BL，270°）：W25Q128JVSIQ 16MB Flash（SOP-8 208mil，最高约 2.16mm，电池下面最高的器件；可换 GD25Q128ESIGR）</title><rect x="298.2" y="329.8" width="130.3" height="79.5" rx="1.5" fill="#2b2b2b" fill-opacity="0.85" stroke="#111"/><text x="363.7" y="374.1" class="rw" text-anchor="middle">U4</text></g>
 <g><title>U6（NS4150B_C189961，MSOP-8_L3.0-W3.0-P0.65-LS5.0-BL，270°）：NS4150B 功放（MSOP-8）</title><rect x="481" y="230.8" width="86" height="51.8" rx="1.5" fill="#2b2b2b" fill-opacity="0.85" stroke="#111"/><text x="525.4" y="260.3" class="rw" text-anchor="middle">U6</text></g>
 <g><title>USB0（TYPEC-304A-ACP16O，USB-SMD_TYPEC-304A-ACP16O，270°）：USB-C 16P 母座，前沿伸出左板边，固定脚是插件</title><rect x="51" y="232.8" width="117.2" height="135" rx="1.5" fill="#e9d8b4" fill-opacity="0.85" stroke="#8a6a2a"/><text x="121.8" y="303" class="r" text-anchor="middle">USB0</text></g>
-<g><title>SW1（EVQPUC02K，SW-SMD_EVQPUD02K，90°）：侧按键"上"（GPIO0）★</title><rect x="604.1" y="99.9" width="94.5" height="66.6" rx="1.5" fill="#9aa3ab" fill-opacity="0.85" stroke="#4b545c"/><text x="651.7" y="143" class="r" text-anchor="middle">SW1</text></g>
-<g><title>SW3（EVQPUC02K，SW-SMD_EVQPUD02K，90°）：侧按键"下"（GPIO2）★ 按位置对应，EDA 里核对网络</title><rect x="225.4" y="99.9" width="94.5" height="66.6" rx="1.5" fill="#9aa3ab" fill-opacity="0.85" stroke="#4b545c"/><text x="273" y="143" class="r" text-anchor="middle">SW3</text></g>
-<g><title>SW6（EVQPUC02K，SW-SMD_EVQPUD02K，90°）：侧按键"菜单"（GPIO1）★</title><rect x="414.7" y="99.9" width="94.5" height="66.6" rx="1.5" fill="#9aa3ab" fill-opacity="0.85" stroke="#4b545c"/><text x="462.3" y="143" class="r" text-anchor="middle">SW6</text></g>
 <g><title>C34（CL10A105KB8NNNC，C0603，270°）：+5V 1µF</title><rect x="225.4" y="204.4" width="23.5" height="42.4" rx="1.5" fill="#c9b48a" fill-opacity="0.85" stroke="#6b5a35"/><text x="237.4" y="228.3" class="r" text-anchor="middle">C34</text></g>
 <g><title>C35（CL10A106MO8NQNC，C0603，270°）：+5V 10µF</title><rect x="195.2" y="204.4" width="23.5" height="42.4" rx="1.5" fill="#c9b48a" fill-opacity="0.85" stroke="#6b5a35"/><text x="207.2" y="228.3" class="r" text-anchor="middle">C35</text></g>
 <g><title>D2（RB168MM-40TR，SOD-123FL_L2.6-W1.6-LS3.5-RD，180°）：RB168MM-40TR 低漏电肖特基：+5V → VSYS（备选 RB168MM-60TR、SM4007PL）</title><rect x="319.8" y="172.4" width="65.8" height="31.5" rx="1.5" fill="#3a3a3a" fill-opacity="0.85" stroke="#111"/><text x="353" y="191" class="rw" text-anchor="middle">D2</text></g>
@@ -84,8 +81,11 @@
 <g><title>C32（CL10A105KB8NNNC，C0603，90°）：功放 Bypass（2 脚）1µF</title><rect x="513.4" y="179.4" width="23.5" height="42.4" rx="1.5" fill="#c9b48a" fill-opacity="0.85" stroke="#6b5a35"/><text x="525.4" y="203.4" class="r" text-anchor="middle">C32</text></g>
 <g><title>R16（0603WAF1003T5E，R0603，180°）：功放 INP 输入电阻 100k</title><rect x="401.5" y="281.1" width="41" height="20.6" rx="1.5" fill="#c9b48a" fill-opacity="0.85" stroke="#6b5a35"/><text x="422.3" y="294.1" class="r" text-anchor="middle">R16</text></g>
 <g><title>R17（0603WAF1001T5E，R0603，180°）：音频 SDM 低通 1k</title><rect x="357.1" y="305.9" width="40.9" height="20.7" rx="1.5" fill="#c9b48a" fill-opacity="0.85" stroke="#6b5a35"/><text x="377.9" y="319" class="r" text-anchor="middle">R17</text></g>
-<g><title>R15（0603WAF1002T5E，R0603）：功放 INN 输入电阻 100k</title><rect x="401.5" y="258" width="41" height="20.6" rx="1.5" fill="#c9b48a" fill-opacity="0.85" stroke="#6b5a35"/><text x="422.3" y="271" class="r" text-anchor="middle">R15</text></g>
 <g><title>R18（0603WAF1003T5E，R0603，180°）：功放 CTRL（GPIO20）下拉 10k</title><rect x="401.5" y="305.9" width="41" height="20.7" rx="1.5" fill="#c9b48a" fill-opacity="0.85" stroke="#6b5a35"/><text x="422.3" y="319" class="r" text-anchor="middle">R18</text></g>
+<g><title>R15（FRC0603F1002TS，R0603，180°）：功放 INN 输入电阻 100k</title><rect x="401" y="258.4" width="41" height="20.7" rx="1.5" fill="#c9b48a" fill-opacity="0.85" stroke="#6b5a35"/><text x="421.8" y="271.5" class="r" text-anchor="middle">R15</text></g>
+<g><title>SW2（EVQPUC02K，SW-SMD_EVQPUD02K，90°）：侧按键"上"（GPIO0）★</title><rect x="603.5" y="100.5" width="94.5" height="66.5" rx="1.5" fill="#9aa3ab" fill-opacity="0.85" stroke="#4b545c"/><text x="651.1" y="143.5" class="r" text-anchor="middle">SW2</text></g>
+<g><title>SW4（EVQPUC02K，SW-SMD_EVQPUD02K，90°）：侧按键"下"（GPIO2）★ 按位置对应，EDA 里核对网络</title><rect x="224.8" y="100.5" width="94.5" height="66.5" rx="1.5" fill="#9aa3ab" fill-opacity="0.85" stroke="#4b545c"/><text x="272.4" y="143.5" class="r" text-anchor="middle">SW4</text></g>
+<g><title>SW5（EVQPUC02K，SW-SMD_EVQPUD02K，90°）：侧按键"菜单"（GPIO1）★</title><rect x="415.1" y="100.5" width="94.5" height="66.5" rx="1.5" fill="#9aa3ab" fill-opacity="0.85" stroke="#4b545c"/><text x="462.7" y="143.5" class="r" text-anchor="middle">SW5</text></g>
 <g><title>BT−（焊盘，插件长圆孔 1.2 × 3.5）：电池 −（插件长圆孔，焊电池线）</title><rect x="143.4" y="119.2" width="16.8" height="49" rx="8" fill="#e8c45a" fill-opacity="1" stroke="#9a7a1a"/><text x="151.8" y="146.7" class="r" text-anchor="middle">BT−</text></g>
 <g><title>BT+（焊盘，插件长圆孔 1.2 × 3.5）：电池 +（插件长圆孔，焊电池线）</title><rect x="196.7" y="119.2" width="16.8" height="49" rx="8" fill="#e8c45a" fill-opacity="1" stroke="#9a7a1a"/><text x="205.1" y="146.7" class="r" text-anchor="middle">BT+</text></g>
 <g><title>SPK−（焊盘，插件长圆孔 1.2 × 3.5）：喇叭 −（插件长圆孔，焊喇叭线）</title><rect x="765.7" y="128.2" width="16.8" height="49" rx="8" fill="#e8c45a" fill-opacity="1" stroke="#9a7a1a"/><text x="774.1" y="155.7" class="r" text-anchor="middle">SPK−</text></g>
@@ -95,7 +95,7 @@
 <text x="724" y="413" class="z">天线净空（按顶层铜皮估）</text>
 <g><title>H1：定位孔 ø2.2（外面有 ø2.6 丝印圈），禁布圈 ø3.6；后盖定位柱插进来</title><circle cx="107.4" cy="140.2" r="25.2" fill="none" stroke="#f5e6a8" stroke-dasharray="3 2"/><circle cx="107.4" cy="140.2" r="15.400000000000002" fill="#fafaf7" stroke="#555"/><text x="107.4" y="143.2" class="rs" text-anchor="middle">H1</text></g>
 <g><title>H2：定位孔 ø2.2（外面有 ø2.6 丝印圈），禁布圈 ø3.6；后盖定位柱插进来</title><circle cx="107.4" cy="453.1" r="25.2" fill="none" stroke="#f5e6a8" stroke-dasharray="3 2"/><circle cx="107.4" cy="453.1" r="15.400000000000002" fill="#fafaf7" stroke="#555"/><text x="107.4" y="456.1" class="rs" text-anchor="middle">H2</text></g>
-<text x="462" y="90" class="e" text-anchor="middle">顶边：三个侧按键 SW3、SW6、SW1：下、菜单、上（拿在手里时按键边朝上，左右翻过来：从左到右是上、菜单、下）</text>
+<text x="462" y="90" class="e" text-anchor="middle">顶边：三个侧按键 SW4、SW5、SW2：下、菜单、上（拿在手里时按键边朝上，左右翻过来：从左到右是上、菜单、下）</text>
 <text x="462" y="510" class="e" text-anchor="middle">底边：右下角是天线（拿在手里时在左下角），外壳这里不能有金属</text>
 <text x="868" y="303" class="e">屏 FPC 在这端折到屏背面</text>
 <text x="70" y="532" class="s" text-anchor="middle">0</text>
@@ -108,7 +108,7 @@
 <text x="40" y="366" class="s">9</text>
 <text x="40" y="240" class="s">18</text>
 <text x="40" y="114" class="s">27</text>
-<text x="70" y="558" class="n">器件位置和外框取自嘉立创 EDA 导出（PickAndPlace_PCB2_2026_11_26.xlsx、PCB_PCB2_2026-11-26.pdf，2026-11-26 导入）；定位孔、电池和喇叭焊盘取自 PDF 顶层</text>
+<text x="70" y="558" class="n">器件位置和外框取自嘉立创 EDA 导出（PickAndPlace_PCB2_2026_11_27.xlsx、PCB_PCB2_2026-11-27.pdf，2026-11-27 导入）；定位孔、电池和喇叭焊盘取自 PDF 顶层</text>
 <text x="70" y="578" class="n">电池、喇叭、FPC、天线净空这几块 EDA 里没有，按外壳和厚度方案画；走线看 EDA，这张图不画</text>
 <text x="70" y="598" class="n">白点是 U3 的 1 脚；H1、H2 是定位孔（ø2.2，虚线圈是 ø3.6 禁布区）；虚线框是贴屏面的 FPC2；鼠标停在器件上看型号和说明；★ 是待核对的</text>
   </svg>

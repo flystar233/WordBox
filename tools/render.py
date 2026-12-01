@@ -1,5 +1,6 @@
-# 拨杆版整机效果图：python tools/render.py → docs/render-jog-front.png、render-jog-back.png、render-jog-lever.png、
-#   三张拼起来的 render-jog.png，和爆炸图 render-jog-exploded.png
+# 拨杆版整机效果图：python tools/render.py → docs/enclosure/jog/front.png、back.png、lever.png，
+#   三张拼起来的 overview.png，爆炸图 exploded.png，和亚克力面板单独的 acrylic.png
+# 三按键版：python tools/render.py --3key → docs/enclosure/3key/ 下同名文件（开关特写叫 keys.png）
 # 几何直接用 enclosure_cad.py --jog 生成的前壳、后盖和假的屏、开关（和导出的 STL 是同一套），VTK 离屏渲染；
 # 屏上贴 docs/screens/1-word.png 的显示区（tools/screens.js 画的真实单词页）。
 # 要 cadquery（带 vtk）和 Pillow，用 Python 3.11：C:\Users\LucianXu\AppData\Local\Programs\Python\Python311\python.exe
@@ -9,13 +10,14 @@ KEY3 = '--3key' in sys.argv                    # 默认出拨杆版；加 --3key
 sys.argv = [sys.argv[0]] + ([] if KEY3 else ['--jog'])
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import enclosure_cad as ec
-SHOT = '3key' if KEY3 else 'jog'
+SHOT = '3key' if KEY3 else 'jog'        # 输出文件夹 docs/enclosure/<SHOT>/
 import cadquery as cq
 import vtk
 from PIL import Image
 
 ROOT = ec.ROOT
-OUT = os.path.join(ROOT, 'docs')
+OUT = os.path.join(ROOT, 'docs', 'enclosure', SHOT)
+os.makedirs(OUT, exist_ok=True)
 W, H = 1800, 1100
 
 COL = {                      # 颜色（0～1）
@@ -130,7 +132,7 @@ def scene():
 
 
 def render(acts, name, focal, direction, dist, up, angle=26, size=(W, H), points=(), head=False, ssao=True):
-    """渲染一张存成 docs/<name>；points 是要标注的三维点，返回它们在图上的像素坐标（左上角为原点）"""
+    """渲染一张存成 docs/enclosure/<SHOT>/<name>；points 是要标注的三维点，返回它们在图上的像素坐标（左上角为原点）"""
     ren = vtk.vtkRenderer()
     for a in acts:
         ren.AddActor(a)
@@ -222,7 +224,7 @@ def exploded():
         acts.append(actor(poly(s), metal, spec=0.8, power=60))
     acts += acrylic_actors(EX['亚克力'])             # 亚克力往正面前方拉开，看得到白底丝印和显示窗
     cx, cy = (ec.X0 + ec.X1) / 2, (ec.Y0 + ec.Y1) / 2
-    render(acts, f'render-{SHOT}-exploded.png', (cx + 3, cy + 6, 24), (0.42, 1.0, 0.9), 215, (0, 0, 1), angle=30, size=(1800, 1300))
+    render(acts, 'exploded.png', (cx + 3, cy + 6, 24), (0.42, 1.0, 0.9), 215, (0, 0, 1), angle=30, size=(1800, 1300))
 
 
 def acrylic_shot():
@@ -230,7 +232,7 @@ def acrylic_shot():
     if not ec.ACRY_T:
         return
     cx, cy = (ec.X0 + ec.X1) / 2, (ec.Y0 + ec.Y1) / 2
-    render(acrylic_actors(), 'render-acrylic.png', (cx, cy, 0.55), (0.38, 0.60, 0.70), 152, (0, 1, 0), angle=22, size=(1500, 900), head=True, ssao=False)
+    render(acrylic_actors(), os.path.join('..', 'acrylic', 'acrylic.png'), (cx, cy, 0.55), (0.38, 0.60, 0.70), 152, (0, 1, 0), angle=22, size=(1500, 900), head=True, ssao=False)
 
 
 def main():
@@ -239,24 +241,25 @@ def main():
     cy, cz = (ec.Y0 + ec.Y1) / 2, ec.Z_TOP / 2
     sw = ec.PART['SW5'] if KEY3 else ec.PART['SW1']     # 三按键版看中间的菜单键
     # 正面：拿在手里的样子（按键边在上），从左上方斜看，看得到屏、上边的开关
-    render(acts, f'render-{SHOT}-front.png', (cx + 1, cy + 1, cz), (0.32, 0.66, -1.0), 118, (0, 1, 0))
+    render(acts, 'front.png', (cx + 1, cy + 1, cz), (0.32, 0.66, -1.0), 118, (0, 1, 0))
     # 背面：绕竖轴翻过来，按键边还在上；后盖、喇叭孔、四颗螺丝
-    render(acts, f'render-{SHOT}-back.png', (cx, cy, cz), (0.32, 0.6, 1.0), 120, (0, 1, 0))
+    render(acts, 'back.png', (cx, cy, cz), (0.32, 0.6, 1.0), 120, (0, 1, 0))
     # 开关特写：从上往下看按键那条长边，稍微偏前；屏在画面下方（字是正的），后盖在上方
     close = 'lever' if not KEY3 else 'keys'
-    render(acts, f'render-{SHOT}-{close}.png', (sw['x'] - 3.0, ec.Y1 - 5.0, 2.0), (0.22, 1.0, -0.62), 84, (0, 0, 1), angle=26)
+    render(acts, f'{close}.png', (sw['x'] - 3.0, ec.Y1 - 5.0, 2.0), (0.22, 1.0, -0.62), 84, (0, 0, 1), angle=26)
     # 拼一张：正面大图在上，背面、开关特写在下面各占一半
-    f, b, l = (Image.open(os.path.join(OUT, f'render-{SHOT}-{n}.png')) for n in ('front', 'back', close))
+    f, b, l = (Image.open(os.path.join(OUT, f'{n}.png')) for n in ('front', 'back', close))
     half = (W // 2, H // 2)
     sheet = Image.new('RGB', (W, H + half[1]), (255, 255, 255))
     sheet.paste(f, (0, 0))
     sheet.paste(b.resize(half, Image.LANCZOS), (0, H))
     sheet.paste(l.resize(half, Image.LANCZOS), (half[0], H))
-    path = os.path.join(OUT, f'render-{SHOT}.png')
+    path = os.path.join(OUT, 'overview.png')
     sheet.save(path)
     print('输出', os.path.relpath(path, ROOT))
     exploded()
-    acrylic_shot()
+    if not KEY3:                         # 亚克力两种外壳通用，只在拨杆版那趟出一张
+        acrylic_shot()
 
 
 if __name__ == '__main__':

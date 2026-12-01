@@ -1,12 +1,15 @@
 # 单词机外壳 3D 模型：前壳 + 后盖 + 三个按钮，导出 STEP（能在别的 CAD 里改）和 STL（直接切片）
 # 用法：python tools/enclosure_cad.py           三按键版（要 cadquery：pip install cadquery）
-#       python tools/enclosure_cad.py --jog     拨杆版（TM-2023 侧拨开关代替三个侧按键），文件名加 _jog_screw
-# 输出：cad/front_screw / cover_screw（.step / .stl）、buttons.stl、plate_screw.stl（几件摆在一块板上）、
-#       assembly_screw.step（含假的屏、PCB、器件）、preview_*_screw.svg；拨杆版把 _screw 换成 _jog_screw
+#       python tools/enclosure_cad.py --jog     拨杆版（TM-2023 侧拨开关代替三个侧按键），输出到自己的文件夹
+# 输出（两个版本各住一个文件夹，文件名不再带 _screw / _jog_screw 后缀）：
+#   cad/enclosure-3key/  front.step/.stl、cover.step/.stl、buttons.stl、plate.stl（几件摆在一块板上）、
+#                        assembly.step（含假的屏、PCB、器件）、preview-*.svg
+#   cad/enclosure-jog/   同上，另有 cap.step/.stl（拨杆帽子）、shutter.step/.stl（滑动盖板），没有 buttons.stl
+# 文档图：docs/enclosure/3key/enclosure-3d.svg（+ .json）、docs/enclosure/jog/enclosure-3d.svg（+ .json）
 # 器件位置读 data/eda/placement.json（嘉立创 EDA 导出，tools/eda_import.py 生成），改了板子重跑一次就行
 #
 # 坐标：x 沿长度、y 沿宽度，原点在 PCB 左下角，和布局图一样（看元件面）；z 是厚度方向，0 = 面框外表面，往后盖方向为正
-# 方案见 README 第 7 节"外壳"、docs/enclosure-3d*.svg：
+# 方案见 README 第 7 节"外壳"、docs/enclosure/<版本>/enclosure-3d.svg：
 #   - 滑入式：屏 + PCB 先靠右放，再往左推 0.9，USB 座伸进左端壁上的闭合口
 #   - 后盖：垂直放下（定位柱才能直着插进 PCB 的孔），4 颗 M2 沉头螺丝拧进左端实心端块和右端凸台
 #     两根定位柱插进 PCB 左端的两个孔，把板子定住、压向屏；右端两块挡块顶住 PCB 右边沿，插 USB 的力经挡块压到右端墙
@@ -17,11 +20,13 @@ import json, math, os, sys
 import cadquery as cq
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, 'cad')
 # 拨杆版（--jog，11-24）：三个侧按键换成一个 XKB TM-2023 侧拨开关 SW1（布局图右上角，拿在手里在上边靠左；拨杆伸出顶边），读 placement_jog.json。
 #   没有按钮。按键墙在开关那一段从 PCB 上表面到墙顶整个挖穿：屏 + PCB 带着开关从后面放进来、再往左推 1.2，开关本体伸出板边约 2.4，
 #   要从这个口里过；后盖长出一块舌片把开关上面和右边空着的地方补上，外面看到的是开关的扇形前沿和伸出来的拨杆
 JOG = '--jog' in sys.argv
+VER = 'jog' if JOG else '3key'                  # 版本名 = 输出文件夹名（cad/enclosure-<VER>/、docs/enclosure/<VER>/）
+OUT = os.path.join(ROOT, 'cad', 'enclosure-' + VER)
+DOC = os.path.join(ROOT, 'docs', 'enclosure', VER)
 E = json.load(open(os.path.join(ROOT, 'data', 'eda', 'placement_jog.json' if JOG else 'placement.json'), encoding='utf-8'))
 PART = {p['ref']: p for p in E['parts']}
 PAD = {q['ref']: q for q in E['pads']}
@@ -630,7 +635,7 @@ def clash(a, items, skip=()):
             res.append(f'{k}（{vol:.3f}mm³）')
     return res
 
-# ───────── 文档用的组合图（docs/enclosure-3d*.svg）：6 个线框视图拼一张，README / 网页里用 ─────────
+# ───────── 文档用的组合图（docs/enclosure/<版本>/enclosure-3d.svg）：6 个线框视图拼一张，README / 网页里用 ─────────
 def _remap(shape, rows):
     """整体旋转（3 × 3 正交矩阵的三行 = 新的 x、y、z 轴在原坐标里的方向）；之后从 +z 正看：横轴 = 第 1 行，竖轴 = 第 2 行"""
     from OCP.gp import gp_Trsf
@@ -722,7 +727,7 @@ def doc_figure(shell, c, btns, d, path):
     out = [f'<text x="16" y="34" class="t">{html.escape(title)}</text>', f'<text x="16" y="56" class="s">{html.escape(sub)}</text>']
     top = 70
     cells = views + [(None, '两端', '左：USB 沉台（充电灯从里面挖薄，外面看不到）· 右：两个横螺丝的沉头孔', ())]
-    jv = []                                              # 网页用：每个视图单独一张 SVG（docs/enclosure-3d*.json）
+    jv = []                                              # 网页用：每个视图单独一张 SVG（docs/enclosure/<版本>/enclosure-3d.json）
     for i, (shape, name, cap, labels) in enumerate(cells):
         x0, y0 = GAP_ + (i % 3) * (PW + GAP_), top + (i // 3) * (PH + 2 * CAP + GAP_)
         out.append(f'<rect x="{x0}" y="{y0}" width="{PW}" height="{PH + 2 * CAP}" rx="6" class="bg"/>')
@@ -755,17 +760,17 @@ def doc_figure(shell, c, btns, d, path):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    sfx = '_jog_screw' if JOG else '_screw'
+    os.makedirs(DOC, exist_ok=True)
     f, c = front(), cover()
     btns = buttons()
     if JOG:
         b_ = PART['SW1']['box']
         cw, ch, _, cz1, cy0, cy1 = jog_cap_size()
         lw, lo, lz, lt = JOG_LEVER
-        notes.append(f'拨杆帽子（独立件 cap{sfx}.stl）：{cw:.2f}(x) × {ch:.2f}(z) × {cy1 - cy0:.2f}(y)，'
+        notes.append(f'拨杆帽子（独立件 cap.stl）：{cw:.2f}(x) × {ch:.2f}(z) × {cy1 - cy0:.2f}(y)，'
                      f'内腔 {lw + 2 * JOG_CAP_FIT:.2f} × {lt + 2 * JOG_CAP_FIT:.2f}、深 {cy1 - JOG_CAP_T - cy0:.2f}；'
                      f'套到底顶在扇形前沿 y {b_[3] - lo:.2f}；外端 y {cy1:.2f}（比拨杆尖多 {cy1 - b_[3]:.2f}），伸出外壳 {cy1 - Y1:.2f}')
-        notes.append(f'滑盖（独立件 shutter{sfx}.stl）：{JOG_SH_W:.2f}(x) × {JOG_SH_Z[1] - JOG_SH_Z[0]:.2f}(z) × {JOG_SH_TOP - Y1:.2f}(y)，'
+        notes.append(f'滑盖（独立件 shutter.stl）：{JOG_SH_W:.2f}(x) × {JOG_SH_Z[1] - JOG_SH_Z[0]:.2f}(z) × {JOG_SH_TOP - Y1:.2f}(y)，'
                      f'行程 ±{jog_shutter_travel():.2f}（滑到两头时右端伸出外壳约 '
                      f'{max(0.0, PART["SW1"]["x"] + JOG_SH_W / 2 + jog_shutter_travel() - X1):.2f}）；'
                      f'顶板 Ø{JOG_SH_HOLE} 孔（能过帽子的方截面，对角 4.34），Ø{JOG_BRIM_D} 帽檐压在顶板上防脱')
@@ -810,10 +815,10 @@ def main():
     # STEP 用装配坐标；STL 摆成打印方向：前壳面框朝下（本来就是），后盖翻过来外表面朝下，底面都在 z = 0
     placed = {}
     for name, obj in (('front', shell), ('cover', c)):
-        cq.exporters.export(obj, os.path.join(OUT, name + sfx + '.step'))
+        cq.exporters.export(obj, os.path.join(OUT, name + '.step'))
         p = obj if name == 'front' else obj.rotate((0, 0, 0), (1, 0, 0), 180)
         p = p.translate((0, 0, -p.val().BoundingBox().zmin))
-        cq.exporters.export(p, os.path.join(OUT, name + sfx + '.stl'), tolerance=0.01, angularTolerance=0.1)
+        cq.exporters.export(p, os.path.join(OUT, name + '.stl'), tolerance=0.01, angularTolerance=0.1)
         placed[name] = p
     parts = [placed['front'].val()]
     fb, cb = placed['front'].val().BoundingBox(), placed['cover'].val().BoundingBox()
@@ -822,17 +827,17 @@ def main():
     cap = jog_cap() if JOG else None
     cp = None
     if cap is not None:
-        cq.exporters.export(cap, os.path.join(OUT, 'cap' + sfx + '.step'))
+        cq.exporters.export(cap, os.path.join(OUT, 'cap.step'))
         cp = cap.rotate((0, 0, 0), (1, 0, 0), -90)          # 打印方向：开口朝上，腔内不用支撑
         cp = cp.translate((0, 0, -cp.val().BoundingBox().zmin))
-        cq.exporters.export(cp, os.path.join(OUT, 'cap' + sfx + '.stl'), tolerance=0.01, angularTolerance=0.1)
+        cq.exporters.export(cp, os.path.join(OUT, 'cap.stl'), tolerance=0.01, angularTolerance=0.1)
     shp = None
     if JOG:
         sh = jog_shutter()
-        cq.exporters.export(sh, os.path.join(OUT, 'shutter' + sfx + '.step'))
+        cq.exporters.export(sh, os.path.join(OUT, 'shutter.step'))
         shp = sh.rotate((0, 0, 0), (1, 0, 0), -90)          # 打印方向：内腔朝上
         shp = shp.translate((0, 0, -shp.val().BoundingBox().zmin))
-        cq.exporters.export(shp, os.path.join(OUT, 'shutter' + sfx + '.stl'), tolerance=0.01, angularTolerance=0.1)
+        cq.exporters.export(shp, os.path.join(OUT, 'shutter.stl'), tolerance=0.01, angularTolerance=0.1)
     if btns:
         # 按钮打印方向：凸缘贴推杆那面朝下平放（y → z），三个排在后盖下面
         bl = []
@@ -854,8 +859,8 @@ def main():
     plate = cq.Compound.makeCompound(parts)
     pb = plate.BoundingBox()
     plate = plate.translate(cq.Vector(128 - (pb.xmin + pb.xmax) / 2, 128 - (pb.ymin + pb.ymax) / 2, 0))
-    cq.exporters.export(cq.Workplane('XY').add(plate), os.path.join(OUT, 'plate' + sfx + '.stl'), tolerance=0.01, angularTolerance=0.1)
-    print(f'一起打：cad/plate{sfx}.stl（前壳 + 后盖' + (' + 拨杆帽子 + 滑盖' if JOG else ' + 三个按钮') + f'），占 {pb.xlen:.1f} × {pb.ylen:.1f}mm，放在 256 × 256 板子中间' + ('' if JOG else '；按钮单独：cad/buttons.stl'))
+    cq.exporters.export(cq.Workplane('XY').add(plate), os.path.join(OUT, 'plate.stl'), tolerance=0.01, angularTolerance=0.1)
+    print(f'一起打：{os.path.relpath(os.path.join(OUT, "plate.stl"), ROOT)}（前壳 + 后盖' + (' + 拨杆帽子 + 滑盖' if JOG else ' + 三个按钮') + f'），占 {pb.xlen:.1f} × {pb.ylen:.1f}mm，放在 256 × 256 板子中间' + ('' if JOG else f'；按钮单独：{os.path.relpath(os.path.join(OUT, "buttons.stl"), ROOT)}'))
     asm = cq.Assembly()
     asm.add(shell, name='front', color=cq.Color(0.85, 0.85, 0.82, 0.5))
     asm.add(c, name='cover', color=cq.Color(0.75, 0.68, 0.5, 1))
@@ -867,12 +872,12 @@ def main():
     for k, v in d.items():
         col = {'PCB': (0.2, 0.45, 0.3), '屏': (0.15, 0.2, 0.3), '电池': (0.3, 0.5, 0.8), '喇叭': (0.45, 0.3, 0.25)}.get(k, (0.3, 0.3, 0.3))
         asm.add(v, name='dummy_' + alias.get(k, k).replace('+', 'p').replace('−', 'n'), color=cq.Color(*col, 1))
-    asm.save(os.path.join(OUT, 'assembly' + sfx + '.step'))
+    asm.save(os.path.join(OUT, 'assembly.step'))
     # 预览图（SVG 线框）
     for name, obj, dirn in (('front_back', f, (0, 0, 1)), ('front_face', f, (0, 0, -1)), ('front_iso', f, (1, 1.2, 1.4)), ('cover_inside', c, (0, 0, -1)), ('cover_iso', c, (-1, -1.2, -1.2))):
-        cq.exporters.export(obj, os.path.join(OUT, f'preview_{name}{sfx}.svg'), opt={'projectionDir': dirn, 'width': 900, 'height': 500, 'showHidden': False, 'strokeWidth': 0.15})
-    fig = doc_figure(shell, c, btns, d, os.path.join(ROOT, 'docs', f'enclosure-3d{sfx.replace("_", "-")}.svg'))
-    print(f'输出 cad/front{sfx}、cover{sfx}（.step / .stl）、assembly{sfx}.step、preview_*{sfx}.svg；文档图 {os.path.relpath(fig, ROOT)}')
+        cq.exporters.export(obj, os.path.join(OUT, f'preview-{name.replace("_", "-")}.svg'), opt={'projectionDir': dirn, 'width': 900, 'height': 500, 'showHidden': False, 'strokeWidth': 0.15})
+    fig = doc_figure(shell, c, btns, d, os.path.join(DOC, 'enclosure-3d.svg'))
+    print(f'输出 {os.path.relpath(OUT, ROOT)}/：front、cover（.step / .stl）' + ('、cap、shutter' if JOG else '、buttons') + '、plate.stl、assembly.step、preview-*.svg；文档图 ' + os.path.relpath(fig, ROOT))
     return ok
 
 if __name__ == '__main__':

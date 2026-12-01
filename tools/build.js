@@ -224,8 +224,8 @@ const subsection = (sec, re) => {                     // 二级章节里某个�
   return b.slice(a + 1, e < 0 ? b.length : e).join('\n');
 };
 
-// ───────── 外壳：3D 视图卡片（enclosure_cad.py 生成的 docs/enclosure-3d*.json），三按键版 / 拨杆版切换 ─────────
-const cad = [['screw', '三按键版', 'enclosure-3d-screw.json'], ['jog', '拨杆版', 'enclosure-3d-jog-screw.json']]
+// ───────── 外壳：3D 视图卡片（enclosure_cad.py 生成的 docs/enclosure/<版本>/enclosure-3d.json），三按键版 / 拨杆版切换 ─────────
+const cad = [['3key', '三按键版', 'enclosure/3key/enclosure-3d.json'], ['jog', '拨杆版', 'enclosure/jog/enclosure-3d.json']]
   .filter(([, , f]) => fs.existsSync(path.join(root, 'docs', f)))       // 拨杆版外壳（enclosure_cad.py --jog）生成了才显示
   .map(([k, name, f]) => ({ k, name, ...JSON.parse(fs.readFileSync(path.join(root, 'docs', f), 'utf8')) }));
 const sizeTxt = s => `${s[0].toFixed(1)} × ${s[1]} × ${s[2]}mm`;
@@ -247,7 +247,7 @@ PAGES.filter(p => p.re).forEach(p => {
   // 外壳页：README 里的两张总览图换成可切换的视图卡片
   if (p.id === 'case') {
     let first = true;
-    mdp = mdp.replace(/^!\[[^\]]*\]\(docs\/enclosure-3d[^)]*\.svg\)[ \t]*$/gm, () => (first ? (first = false, '[[CAD]]') : ''));
+    mdp = mdp.replace(/^!\[[^\]]*\]\(docs\/enclosure\/[^)]*\.svg\)[ \t]*$/gm, () => (first ? (first = false, '[[CAD]]') : ''));
   }
   const r = render(mdp, afterH2);
   pageHtml[p.id] = r.html.replace('<p>[[CAD]]</p>', cadGallery);
@@ -286,7 +286,7 @@ const groups = [];
     if (t[1] === 'x') groups[groups.length - 1].done++; else groups[groups.length - 1].open.push(t[2]);
   }
 });
-const heroView = cad.find(c => c.k === 'screw').views.find(v => /正面/.test(v.name)) || cad[0].views[0];
+const heroView = cad.find(c => c.k === '3key').views.find(v => /正面/.test(v.name)) || cad[0].views[0];
 const plain = t => inline(t).replace(/<[^>]+>/g, '');
 const home = `
 <div class="hero">

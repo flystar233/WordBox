@@ -1,7 +1,7 @@
 """生成嘉立创亚克力面板制作文件（只用标准库）。用法：python tools/acrylic_jlc.py
 输出：
-  cad/acrylic-jlc.dxf      嘉立创面板编辑器导入：OUTLINE / WINDOW / PRINT_FRAME / WHITE_FRAME / TAPE_CUTOUT
-  docs/acrylic-preview.svg 预览图（尺寸、边距、图层说明）
+  cad/acrylic/acrylic-jlc.dxf          嘉立创面板编辑器导入：OUTLINE / WINDOW / PRINT_FRAME / WHITE_FRAME / TAPE_CUTOUT
+  docs/enclosure/acrylic/acrylic-preview.svg  预览图（尺寸、边距、图层说明）
 
 尺寸和 tools/enclosure_cad.py 同一套（正视图：屏朝自己、按键边朝上，USB 在右端；原点在板左下角，单位 mm）：
   外壳沉台 62.9 × 28.87 R0.7；板 = 沉台每边 -0.15 → 62.6 × 28.57 R0.55，厚 1.0（间隙 0.15，激光切 ±0.1 也好装）
@@ -178,9 +178,12 @@ def preview_svg():
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(here)
-os.makedirs(os.path.join(root, 'cad'), exist_ok=True)
+cad_dir = os.path.join(root, 'cad', 'acrylic')
+doc_dir = os.path.join(root, 'docs', 'enclosure', 'acrylic')
+os.makedirs(cad_dir, exist_ok=True)
+os.makedirs(doc_dir, exist_ok=True)
 
-dxf_poly(os.path.join(root, 'cad', 'acrylic-jlc.dxf'), {
+dxf_poly(os.path.join(cad_dir, 'acrylic-jlc.dxf'), {
     'OUTLINE': [rrect_poly(0, 0, W, H, R)],
     'WINDOW': [rrect_poly(WIN_X0, WIN_Y0, WIN_X1, WIN_Y1, WIN_R)],
     'PRINT_FRAME': frame_pieces(),
@@ -188,11 +191,11 @@ dxf_poly(os.path.join(root, 'cad', 'acrylic-jlc.dxf'), {
     'TAPE_CUTOUT': [tape_cutout_poly()],
 })
 
-with open(os.path.join(root, 'docs', 'acrylic-preview.svg'), 'w', encoding='utf-8') as f:
+with open(os.path.join(doc_dir, 'acrylic-preview.svg'), 'w', encoding='utf-8') as f:
     f.write(preview_svg())
 
 print(f'板 {W} × {H} R{R}，厚 1.0')
 print(f'窗口 {WIN_W} × {WIN_H} R{WIN_R}，左下角 ({WIN_X0:.2f}, {WIN_Y0:.2f})')
 print(f'边距：左 {WIN_X0:.2f} · 右 {W - WIN_X1:.2f} · 下 {WIN_Y0:.2f} · 上 {H - WIN_Y1:.2f}')
 print(f'背胶：{TAPE_T}mm 双面胶，挖空 {WIN_W + 2 * TAPE_IN:.2f} × {WIN_H + 2 * TAPE_IN:.2f}（窗口外扩 {TAPE_IN}），外边比板外形内缩 {TAPE_OUT}')
-print('输出 cad/acrylic-jlc.dxf、docs/acrylic-preview.svg')
+print('输出 cad/acrylic/acrylic-jlc.dxf、docs/enclosure/acrylic/acrylic-preview.svg')
