@@ -128,6 +128,19 @@ static void draw_page() {
     int fw = text_w(foot, font12_glyphs, font12_count);
     text_draw(view_w() - 6 - fw, view_h() - 4, foot, font12_glyphs, font12_count, font12_bits, true);
     st7305_flush();
+#ifdef WC_FB_DUMP
+    {
+        int len = 0;
+        const uint8_t *fb = st7305_fb(&len);
+        const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x42, "progress");
+        if (p && fb) {
+            audio_lock();
+            esp_partition_erase_range(p, 4096, 4096);
+            esp_partition_write(p, 4096, fb, len);
+            audio_unlock();
+        }
+    }
+#endif
 }
 
 static void save_idx() {
@@ -183,8 +196,12 @@ void setup() {
     Serial.begin(115200);
     #endif
 
+#ifdef WC_DEBUG
+    g_idx = 0;                     // 调试版不写 NVS：USB-JTAG 的 SOF 钩子会在 flash 写时崩
+#else
     g_prefs.begin("wc", false);
     g_idx = g_prefs.getInt("idx", 0);
+#endif
     diag_boot();
     diag_stage(10);
 

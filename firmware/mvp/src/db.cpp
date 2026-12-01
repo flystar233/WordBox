@@ -52,15 +52,27 @@ int pack_skip() { return g_skip; }
 uint32_t db_crc() { return g_crc; }
 uint32_t pack_crc() { return g_pcrc; }
 
+// 词库里的字符串是 [长度][字节]，没有结尾 0；这里拷一份补上 0（三条都用静态区，不用释放）
+static char s_w[128], s_ph[128], s_cn[512];
+
 bool db_get(int i, const char **w, const char **ph, const char **cn) {
     if (!g_dbpart || i < 0 || i >= g_n) return false;
     uint32_t off = g_ix[i], len = g_ix[i + 1] - off;
     if (len > sizeof g_buf) return false;
     if (esp_partition_read(g_dbpart, g_data0 + off, g_buf, len) != ESP_OK) return false;
-    uint8_t *p = g_buf;
-    *w = (const char *)(p + 1); p += 1 + p[0];
-    *ph = (const char *)(p + 1); p += 1 + p[0];
-    *cn = (const char *)(p + 1);
+    uint8_t *p = g_buf, *end = g_buf + len;
+    struct { char *dst; int cap; } f[3] = {{s_w, sizeof s_w}, {s_ph, sizeof s_ph}, {s_cn, sizeof s_cn}};
+    const char **out[3] = {w, ph, cn};
+    for (int k = 0; k < 3; k++) {
+        int n = 0;
+        if (p < end) { n = *p++; }
+        if (p + n > end) n = (int)(end - p);
+        if (n > f[k].cap - 1) n = f[k].cap - 1;
+        memcpy(f[k].dst, p, n);
+        f[k].dst[n] = 0;
+        p += n;
+        *out[k] = f[k].dst;
+    }
     return true;
 }
 

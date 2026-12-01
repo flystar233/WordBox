@@ -21,5 +21,6 @@ bool st7305_inverted();
 void st7305_clear(bool black);
 void st7305_pixel(int x, int y, bool black);
 bool st7305_get(int x, int y);
+const uint8_t *st7305_fb(int *len);   // 帧缓存（调试用）
 void st7305_text(int x, int y, const char *s, int scale, bool black);
 void st7305_flush();

@@ -34,6 +34,9 @@ void diag_audio(uint8_t prescale, uint8_t shift) {
 }
 
 void diag_boot() {
+#ifdef WC_DEBUG
+    return;   // 调试版（USB CDC）不写 flash：SOF 钩子会在 flash 擦写时崩
+#endif
     g_p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x42, "progress");
     if (!g_p) return;
     // 先读旧块（上次的阶段和计数），擦掉后重写

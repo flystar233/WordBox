@@ -312,6 +312,7 @@ EDA 里两张 PCB 图，别导错：**PCB1 = 拨杆版**（SW1 是 TM-2023）→
 - 自定义分区：app 2MB / words 512KB / audio 3.875MB / progress 128KB / coredump 64KB
 - 词库 `data/db/cet4.bin`（`node tools/dbpack.js cet4`），字库 `firmware/mvp/src/font*.h`（`python tools/fontpack.py`）
 - 版式预览 `python tools/preview_ui.py [序号]` → `docs/screens/mvp-preview.png`
+- 设备实测画面 docs/screens/mvp-device.png：从芯片帧缓存（progress 分区偏移 4096）导出解码，和预览一致
 - 一键烧录：`firmware/mvp/flash.cmd -Port COM10`（460800 波特率更稳）
 - 按键：上/下短按翻词、长按朗读；菜单短按朗读、长按深睡；60 秒无操作自动深睡
 - 音频：libopus 1.1.2 定点 → SDM **8 MHz 载波、音量 −12 dB**，播完拉低 GPIO21 关功放

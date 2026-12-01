@@ -170,6 +170,11 @@ void st7305_pixel(int x, int y, bool black) {
     else fb[pos] &= (uint8_t)~(1u << bit);
 }
 
+const uint8_t *st7305_fb(int *len) {
+    if (len) *len = sizeof fb;
+    return fb;
+}
+
 bool st7305_get(int x, int y) {
     if ((unsigned)x >= (unsigned)LCD_W || (unsigned)y >= (unsigned)LCD_H) return false;
     int px = x + kXOffset;
