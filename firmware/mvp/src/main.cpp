@@ -82,6 +82,21 @@ static void text_draw(int x, int ybase, const char *s, const Glyph *g, int n, co
 static int g_idx = 0;
 static Preferences g_prefs;
 
+#if defined(WC_FB_DUMP) || defined(WC_FB_SCAN)
+// 把帧缓存写进 progress 分区第 slot 槽（偏移 4096 + slot*8192），电脑端读出来解码
+static void fb_dump(int slot) {
+    int len = 0;
+    const uint8_t *fb = st7305_fb(&len);
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x42, "progress");
+    if (!p || !fb) return;
+    uint32_t off = 4096 + slot * 8192;
+    audio_lock();
+    esp_partition_erase_range(p, off, 4096);
+    esp_partition_write(p, off, fb, len);
+    audio_unlock();
+}
+#endif
+
 static void draw_page() {
     const char *w = "", *ph = "", *cn = "";
     if (!db_get(g_idx, &w, &ph, &cn)) return;
@@ -128,18 +143,8 @@ static void draw_page() {
     int fw = text_w(foot, font12_glyphs, font12_count);
     text_draw(view_w() - 6 - fw, view_h() - 4, foot, font12_glyphs, font12_count, font12_bits, true);
     st7305_flush();
-#ifdef WC_FB_DUMP
-    {
-        int len = 0;
-        const uint8_t *fb = st7305_fb(&len);
-        const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x42, "progress");
-        if (p && fb) {
-            audio_lock();
-            esp_partition_erase_range(p, 4096, 4096);
-            esp_partition_write(p, 4096, fb, len);
-            audio_unlock();
-        }
-    }
+#if defined(WC_FB_DUMP) || defined(WC_FB_SCAN)
+    fb_dump(0);
 #endif
 }
 
@@ -231,6 +236,16 @@ void setup() {
     st7305_set_invert(false);
     draw_page();
     diag_stage(15);
+#ifdef WC_FB_SCAN
+    {
+        const int words[4] = {0, 500, 1500, 3000};
+        for (int i = 0; i < 4; i++) {
+            g_idx = words[i] < db_count() ? words[i] : 0;
+            draw_page();
+            fb_dump(i);
+        }
+    }
+#endif
 
 #ifdef WC_SELFTEST
     // 自检：翻一次 + 连播两个词，把阶段和次数写进诊断块，读分区就能确认整条链路
