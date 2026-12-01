@@ -247,6 +247,15 @@ void setup() {
     }
 #endif
 
+#ifdef WC_AUDIO_SCAN
+    {
+        int wb = 0, fb = 0;
+        int words = audio_scan(&wb, &fb);
+        diag_report((uint32_t)words, ((uint32_t)wb << 16) | (uint32_t)fb);
+        diag_stage(50);       // 50 = 全词解码扫描完成
+    }
+#endif
+
 #ifdef WC_SELFTEST
     // 自检：翻一次 + 连播两个词，把阶段和次数写进诊断块，读分区就能确认整条链路
     {
@@ -319,6 +328,7 @@ void loop() {
                 uint32_t dur = millis() - k.t0;
                 last_key = millis();
                 bool longp = dur >= 700;
+                diag_stage((uint8_t)(60 + (k.pin == PIN_KEY_UP ? 0 : k.pin == PIN_KEY_MENU ? 1 : 2)));
                 if (k.pin == PIN_KEY_UP) {
                     if (longp) { audio_play(g_idx); }
                     else { g_idx = (g_idx + db_count() - 1) % db_count(); save_idx(); draw_page(); }

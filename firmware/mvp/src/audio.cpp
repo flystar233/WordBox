@@ -66,6 +66,29 @@ bool audio_init() {
     return true;
 }
 
+// 把所有词的包都解一遍，返回坏词数，frames_bad 里是坏帧数
+int audio_scan(int *words_bad, int *frames_bad) {
+    int wb = 0, fb = 0, words = 0;
+    int total = db_count();
+    for (int i = 0; i < total; i++) {
+        int nf = pack_frames(i);
+        if (nf <= 0) continue;
+        words++;
+        bool bad = false;
+        for (int k = 0; k < nf && k < MAX_FRAMES; k++) {
+            const uint8_t *d = nullptr;
+            int len = 0;
+            if (!pack_frame(i, k, &d, &len)) { bad = true; fb++; break; }
+            int n = opus_decode(s_dec, d, len, s_pcm, 960, 0);
+            if (n <= 0) { bad = true; fb++; break; }
+        }
+        if (bad) wb++;
+    }
+    if (words_bad) *words_bad = wb;
+    if (frames_bad) *frames_bad = fb;
+    return words;
+}
+
 bool audio_busy() { return s_on; }
 
 // flash 写期间必须停掉 16kHz 定时器：ISR 会调 sigmadelda_set_duty（在 flash 里），

@@ -8,6 +8,7 @@ bool audio_busy();
 void audio_set(int prescaler, int shift);
 int audio_level();
 void audio_beep(int n);
+int audio_scan(int *words_bad, int *frames_bad);
 void audio_lock();
 void audio_unlock();
 void audio_mute();                   // 立刻停并关功放

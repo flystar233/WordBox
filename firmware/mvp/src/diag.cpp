@@ -56,6 +56,14 @@ void diag_boot() {
     flush_block();
 }
 
+void diag_report(uint32_t a, uint32_t b) {
+    if (!g_p) return;
+    audio_lock();
+    esp_partition_write(g_p, 24, &a, 4);
+    esp_partition_write(g_p, 28, &b, 4);
+    audio_unlock();
+}
+
 void diag_stage(uint8_t s) {
     if (!g_p) return;
     g_blk[5] = s;              // 也记在固定位置（只能清零，仅作参考）
