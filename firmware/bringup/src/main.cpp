@@ -407,7 +407,7 @@ static bool sdm_begin() {
     sdm_config_t cfg = {};
     cfg.clk_src = SDM_CLK_SRC_DEFAULT;
     cfg.gpio_num = (gpio_num_t)PIN_AUD;
-    cfg.sample_rate_hz = 1000000; // 载波，不是音频采样率
+    cfg.sample_rate_hz = 8000000; // 载波，不是音频采样率（8MHz 压噪声更好）
     if (sdm_new_channel(&cfg, &s_sdm) != ESP_OK) return false;
     return sdm_channel_enable(s_sdm) == ESP_OK;
 }
@@ -436,7 +436,7 @@ static bool sdm_begin() {
     sigmadelta_config_t cfg = {};
     cfg.channel = SIGMADELTA_CHANNEL_0;
     cfg.sigmadelta_duty = 0;
-    cfg.sigmadelta_prescale = 80; // 80MHz / 80 = 1MHz 载波
+    cfg.sigmadelta_prescale = 10; // 80MHz / 10 = 8MHz 载波
     cfg.sigmadelta_gpio = PIN_AUD;
     return sigmadelta_config(&cfg) == ESP_OK;
 }
@@ -482,11 +482,11 @@ static void test_audio() {
     pinMode(PIN_AMP_EN, OUTPUT);
     digitalWrite(PIN_AMP_EN, HIGH);
     delay(40);
-    play_tone(440, 280, 16);
+    play_tone(440, 280, 4);
     delay(70);
-    play_tone(880, 280, 28);
+    play_tone(880, 280, 7);
     delay(70);
-    play_tone(1760, 220, 28);
+    play_tone(1760, 220, 7);
     sdm_level(0);
     delay(20);
     digitalWrite(PIN_AMP_EN, LOW);

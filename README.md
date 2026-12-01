@@ -305,6 +305,20 @@ EDA 里两张 PCB 图，别导错：**PCB1 = 拨杆版**（SW1 是 TM-2023）→
 - **播放** ★：libopus 定点解码成 16kHz PCM，定时器中断写 SDM（GPIO21），播放前开功放、播完关。
 - **环境**：Python 3.11，`pip install kokoro-onnx soundfile scipy`；Kokoro 模型放 `data/src/kokoro/`；日语要先运行 VOICEVOX ENGINE（windows-cpu 版的 `run.exe`，默认 `http://127.0.0.1:50021`，`--vv-url` 可改）；ffmpeg 用 `--ffmpeg` 或环境变量 `FFMPEG` 指定。
 
+## 9.5 MVP 固件（firmware/mvp）
+
+`firmware/mvp/` 是能当单词机用的第一版固件：CET4 3836 词、opus 读音、翻词、深睡。
+
+- 自定义分区：app 2MB / words 512KB / audio 3.875MB / progress 128KB / coredump 64KB
+- 词库 `data/db/cet4.bin`（`node tools/dbpack.js cet4`），字库 `firmware/mvp/src/font*.h`（`python tools/fontpack.py`）
+- 版式预览 `python tools/preview_ui.py [序号]` → `docs/screens/mvp-preview.png`
+- 一键烧录：`firmware/mvp/flash.cmd -Port COM10`（460800 波特率更稳）
+- 按键：上/下短按翻词、长按朗读；菜单短按朗读、长按深睡；60 秒无操作自动深睡
+- 音频：libopus 1.1.2 定点 → SDM **8 MHz 载波、音量 −12 dB**，播完拉低 GPIO21 关功放
+- 坑：loopTask 栈必须 32KB（opus 解码）；不开 USB 串口（HWCDC 的 SOF 钩子会在 flash 写时崩）；flash 写前后要停音频定时器
+
+细节见 `firmware/mvp/README.md`。
+
 ## 10. 待定 ★
 
 **下单前**
@@ -332,6 +346,9 @@ EDA 里两张 PCB 图，别导错：**PCB1 = 拨杆版**（SW1 是 TM-2023）→
   - 仍偏亮/发毛再把低通改二阶（fc 10～12kHz）；别把 fc 压到 8kHz 以下，语音会发闷
   - 静音段很轻的嘶声是 SDM 8-bit 占空比的天花板（约 48dB SNR），不是 RC 的锅
   - 高通 159Hz（`C28/C29 10nF + R16/R18 100k`）：男声偏薄时换 22～47nF（72～34Hz）
+  - **实测（12-01 第一块板）**：功放开、SDM 载波运行但密度 0 → 有明显高频嗡；把载波关掉、GPIO21 拉低 → 完全安静。⇒ 静音时的嗡是 **SDM 载波从 R17/C27 漏进功放**；1 MHz 和 8 MHz 都听得到（8 MHz 略轻，不明显）
+  - 对策：① 不播放时关 SDM、GPIO21 拉低（固件）；② 下一版把低通改二阶（R17 1k + C27 15nF，再串 R19 1k + C33 15nF，fc≈10.6kHz），载波衰减从 36dB 提到 70dB 左右；③ 载波默认用 8 MHz（多 12dB）
+  - **实测定案（12-01，MVP 固件）**：载波 8 MHz + 播放音量降 12 dB（int16 右移 10 位）时“滋滋”最小；1 MHz 或满音量都明显。已写进 irmware/mvp/src/audio.cpp（s_shift = 10、prescale 10）
 - [ ] USB-C 座插件脚会穿到贴屏面，焊后剪平磨平
 
 **外壳**
