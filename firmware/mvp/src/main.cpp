@@ -175,6 +175,17 @@ static void fb_dump(int slot) {
 }
 #endif
 
+#ifdef WC_DBG_REPORT
+// 把几个数写进 coredump 分区（64KB，平时不用），电脑端读 0xDF0000 就能看到
+static void dbg_report4(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x03, "coredump");
+    if (!p) return;
+    uint32_t v[4] = {a, b, c, d};
+    esp_partition_erase_range(p, 0, 4096);
+    esp_partition_write(p, 0, v, sizeof v);
+}
+#endif
+
 static void draw_books() {
     draw_body(20, "选书");
     for (int k = 0; k < 3; k++) {
@@ -400,6 +411,34 @@ void setup() {
 void loop() {}
 #else
 void setup() {
+#ifdef WC_DB_ONLY
+    {
+        bool ok = db_open();
+        int sel = 0;
+        for (int i = 0; i < books_count(); i++) if (!strcmp(book_tag(i), "ox3000")) { sel = book_select(i) ? 1 : 0; break; }
+        const uint32_t pc = (uint32_t)pack_count();
+        const uint32_t selres = (uint32_t)sel;
+        const uint32_t pf = (uint32_t)pack_frames(0);
+        bool aud = audio_init();
+        bool played = aud && audio_play(0);
+        {
+            const esp_partition_t *pa = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x44, "audio");
+            uint8_t h[16] = {0}, r[8] = {0};
+            uint32_t magic = 0, cnt = 0, tag0 = 0;
+            if (pa) {
+                esp_partition_read(pa, 0, h, 16);
+                esp_partition_read(pa, 16, r, 8);
+                magic = (uint32_t)h[0] | ((uint32_t)h[1] << 8) | ((uint32_t)h[2] << 16) | ((uint32_t)h[3] << 24);
+                cnt = h[5];
+                tag0 = (uint32_t)r[0] | ((uint32_t)r[1] << 8) | ((uint32_t)r[2] << 16) | ((uint32_t)r[3] << 24);
+            }
+            char tg[8] = {0};
+            if (books_count() > 9) { memcpy(tg, book_tag(9), 7); }
+            dbg_report4(selres, (uint32_t)pack_count(), (uint32_t)db_count(), (uint32_t)book_current());
+        }
+        while (1) delay(1000);
+    }
+#endif
     gpio_deep_sleep_hold_dis();
     pinMode(PIN_AMP_EN, OUTPUT); digitalWrite(PIN_AMP_EN, LOW);
     pinMode(PIN_AUD, OUTPUT); digitalWrite(PIN_AUD, LOW);
@@ -505,10 +544,20 @@ void setup() {
         for (int i = 0; i < books_count(); i++) {
             if (!strcmp(book_tag(i), "ox3000")) { book_select(i); break; }
         }
-        diag_report((uint32_t)pack_count(), (uint32_t)pack_frames(0));   // 包数/帧数
+#ifdef WC_DBG_REPORT
+        {
+            int nb = books_count();
+            int sel = 0;
+            for (int i = 0; i < nb; i++) if (!strcmp(book_tag(i), "ox3000")) { sel = book_select(i) ? 1 : -1; break; }
+            dbg_report4((uint32_t)nb, (uint32_t)(sel & 0xFF), (uint32_t)book_words(9), (uint32_t)pack_count());
+        }
+#endif
         g_idx = 0;
         draw_page();
         const bool first = audio_play(g_idx);
+#ifdef WC_DBG_REPORT
+        dbg_report4((uint32_t)pack_count(), (uint32_t)audio_dbg(0), (uint32_t)audio_dbg(1), (uint32_t)((audio_dbg(2) & 0xFFFF) | ((audio_dbg(3) & 0xFF) << 16) | (first ? 0x80000000u : 0)));
+#endif
         g_idx = 1;
         save_idx();
         draw_page();

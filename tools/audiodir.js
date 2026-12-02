@@ -31,7 +31,7 @@ const head = Buffer.alloc(HEAD);
 head.write('WCAD', 0, 'ascii');
 head[4] = 1;
 head[5] = names.length;
-let off = HEAD;
+let off = HEAD + 24 * names.length;   // 目录记录占 24*n，包从记录区后面开始
 const recs = Buffer.alloc(24 * names.length);
 packs.forEach((p, i) => {
     const r = i * 24;
