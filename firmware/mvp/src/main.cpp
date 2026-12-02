@@ -89,6 +89,7 @@ static Preferences g_prefs;
 enum class Page { Word, Examples, Settings, Books };
 static Page g_page = Page::Word;
 static bool g_autoplay = true;
+static bool g_auto_sleep = false;        // 自动深睡：默认关，免得屏幕黑掉看着像死机
 static int g_book_cursor = 0;
 static int g_want_book = -1;
 static int g_vol_shift = 9;              // 9 = -6dB（默认，比原来的 -12dB 响一倍）
@@ -199,8 +200,9 @@ static void draw_page() {
         draw_body(45, g_autoplay ? "自动读音：开" : "自动读音：关");
         char vol[32];
         snprintf(vol, sizeof vol, "音量：-%d dB", (g_vol_shift - 8) * 6);
-        draw_body(70, vol);
-        draw_body(95, "上:读音 下:音量 菜单:返回");
+        draw_body(62, vol);
+        draw_body(84, g_auto_sleep ? "自动深睡：开" : "自动深睡：关");
+        draw_body(106, "上:读音 下:音量 长按菜单:深睡");
     } else {
 
     text_draw(6, 26, w, font20_glyphs, font20_count, font20_bits, true);   // 20px 统一字体：英文和日文都能显示
@@ -294,6 +296,14 @@ static void handle_key(int pin, bool longp) {
         return;
     }
     if (g_page == Page::Settings) {
+        if (longp) {
+            g_auto_sleep = !g_auto_sleep;
+#ifndef WC_DEBUG
+            g_prefs.putBool("sleep", g_auto_sleep);
+#endif
+            draw_page();
+            return;
+        }
         if (!longp) {
             if (pin == PIN_KEY_UP) {
                 g_autoplay = !g_autoplay;
@@ -404,6 +414,7 @@ void setup() {
     g_prefs.begin("wc", false);
     g_idx = g_prefs.getInt("idx", 0);
     g_autoplay = g_prefs.getBool("autoplay", true);
+    g_auto_sleep = g_prefs.getBool("sleep", false);
     g_vol_shift = g_prefs.getInt("vol", 9);
     { int b = g_prefs.getInt("book", -1); if (b >= 0) g_want_book = b; }
 #endif
@@ -576,7 +587,7 @@ void loop() {
         }
     }
     const uint32_t now = millis();
-    if (now - last_key >= IDLE_SLEEP_MS) {
+    if (g_auto_sleep && now - last_key >= IDLE_SLEEP_MS) {
         bool ready = true;
         for (const auto &k : g_keys) {
             if (k.raw || k.down || now - k.t_change < 20) ready = false;
