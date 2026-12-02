@@ -15,11 +15,11 @@ fs.mkdirSync(out, { recursive: true });
 const names = process.argv.slice(2);
 if (!names.length) {
     // 默认按计划：牛津3000 + 日语 N2
-    names.push('ox3000_af_heart', 'n2_vv11');
+    names.push('ox3000_af_heart', 'n2_vv11', 'n5_vv11', 'n4_vv11', 'n3_vv11');
 }
 
-const PART = 0x400000;   // 4 MB
-const HEAD = 16 + 24 * names.length;
+const PART = 0x800000;   // 8 MB（和 partitions.csv 的 audio 一致）
+const HEAD = 16;   // 只有 16 字节头，记录单独拼（之前把记录区长度也算进 head 里，导致记录错位）
 const packs = names.map(nm => {
     const p = path.join(root, 'data', 'audio', 'pack', nm + '.bin');
     const buf = fs.readFileSync(p);
@@ -35,8 +35,7 @@ let off = HEAD;
 const recs = Buffer.alloc(24 * names.length);
 packs.forEach((p, i) => {
     const r = i * 24;
-    p.buf.copy(head, 0, 0, 0);            // 占位，避免 lint
-    recs.write(p.tag.slice(0, 7), r, 'ascii');
+        recs.write(p.tag.slice(0, 7), r, 'ascii');
     recs.writeUInt32LE(off, r + 8);
     recs.writeUInt32LE(p.buf.length, r + 12);
     recs.writeUInt32LE(p.words, r + 16);
