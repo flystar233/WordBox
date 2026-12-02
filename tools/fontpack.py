@@ -43,7 +43,7 @@ def emit(name, glyphs, size, note, out=OUT):
         table.append((g['cp'], g['w'], g['h'], g['xoff'], g['yoff'], len(blob)))
         blob += g['bits']
     wide = name == 'font_examples.h'
-    if not wide and len(blob) > 65536:
+    if len(blob) > 0xFFFFFFFF:
         raise ValueError(f'{name}: 字形位图超出 16 位偏移范围')
     path = os.path.join(out, name)
     with open(path, 'w', encoding='utf-8') as f:
@@ -52,7 +52,7 @@ def emit(name, glyphs, size, note, out=OUT):
         if wide:
             f.write('struct ExampleGlyph { uint16_t cp; uint8_t w, h; int8_t xoff, yoff; uint32_t off; };\n')
         else:
-            f.write('#ifndef WC_GLYPH_DEF\n#define WC_GLYPH_DEF\ntypedef struct { uint16_t cp; uint8_t w, h; int8_t xoff, yoff; uint16_t off; } Glyph;\n#endif\n')
+            f.write('#ifndef WC_GLYPH_DEF\n#define WC_GLYPH_DEF\ntypedef struct { uint16_t cp; uint8_t w, h; int8_t xoff, yoff; uint32_t off; } Glyph;\n#endif\n')
         f.write(f'static const uint8_t {name[:-2]}_bits[] = {{\n')
         for i in range(0, len(blob), 16):
             f.write('  ' + ','.join(str(b) for b in blob[i:i + 16]) + ',\n')

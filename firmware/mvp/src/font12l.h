@@ -4,7 +4,7 @@
 
 #ifndef WC_GLYPH_DEF
 #define WC_GLYPH_DEF
-typedef struct { uint16_t cp; uint8_t w, h; int8_t xoff, yoff; uint16_t off; } Glyph;
+typedef struct { uint16_t cp; uint8_t w, h; int8_t xoff, yoff; uint32_t off; } Glyph;
 #endif
 static const uint8_t font12l_bits[] = {
   64,64,64,64,64,64,0,64,64,80,80,80,0,0,0,0,
