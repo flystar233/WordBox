@@ -82,6 +82,31 @@ bool db_get(int i, const char **w, const char **ph, const char **cn) {
     return true;
 }
 
+static const esp_partition_t *g_examples = nullptr;
+
+bool examples_open() {
+    uint8_t head[20];
+    const auto *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x43, "examples");
+    if (!p || esp_partition_read(p, 0, head, sizeof head) != ESP_OK ||
+        memcmp(head, "WCEX", 4) != 0 || head[4] != 1 ||
+        rd32(head + 8) != (uint32_t)g_n || rd32(head + 12) != g_crc || g_data0 > p->size) return false;
+    g_examples = p;
+    return true;
+}
+
+bool examples_get(int i, char *out, uint32_t capacity) {
+    if (!capacity) return false;
+    out[0] = 0;
+    if (!g_examples || i < 0 || i >= g_n) return false;
+    uint8_t pair[8];
+    if (esp_partition_read(g_examples, 20 + 4 * i, pair, sizeof pair) != ESP_OK) return false;
+    const uint32_t off = rd32(pair), end = rd32(pair + 4);
+    if (end <= off || end > g_examples->size - g_data0 || end - off >= capacity) return false;
+    if (esp_partition_read(g_examples, g_data0 + off, out, end - off) != ESP_OK) { out[0] = 0; return false; }
+    out[end - off] = 0;
+    return true;
+}
+
 // 0 表示没有读音，-1 表示索引、读取或帧结构有误。
 static int load_word(int i) {
     if (!g_pkpart || !g_pix || i < 0 || i >= g_pn) return -1;

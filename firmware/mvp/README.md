@@ -4,34 +4,40 @@
 
 ## 怎么用
 
-| 键 | 短按 | 长按 |
-|---|---|---|
-| 上 | 上一个词 | 朗读 |
-| 下 | 下一个词 | 朗读 |
-| 菜单 | 朗读 | **深睡**（只能按上/菜单唤醒；按住下上电会进下载模式） |
+| 键 | 单词页短按 | 例句页短按 | 设置页短按 | 长按 |
+|---|---|---|---|---|
+| 上 | 上一个词 | 上一屏 | 切换自动读音 | 在单词页或例句页朗读 |
+| 下 | 下一个词 | 下一屏 | 切换自动读音 | 在单词页或例句页朗读 |
+| 菜单 | 看例句 | 返回单词 | 返回单词 | 进入设置；在设置页长按也可退出 |
 
-- 60 秒不动自动深睡；进度存 NVS，唤醒回到原词。唤醒键松手时不翻词、不发音。
+例句页按义项显示释义、英文例句和中文译文。长内容分屏显示。自动读音默认开启，冷启动和翻词时朗读。唤醒、异常重启和关闭子页面时保持安静。设置保存在设备上。
+
+- 松开所有按键后，60 秒内没有按键操作就自动深睡。唤醒后回到原词。
+- 短按上键或菜单键可唤醒。松开唤醒键时不翻词、不发音。按住下键上电会进入下载模式。
 - 深睡时 USB 断电，**烧固件前先按一下键唤醒**
 
 ## 编译和烧录
 
+从仓库根目录生成例句包和字库，再编译、烧录。准备 [Inter 可变字体](https://github.com/google/fonts/tree/main/ofl/inter)和 [Fusion Pixel 12 px 比例宽简体中文 BDF](https://github.com/TakWolf/fusion-pixel-font/releases)。把命令中的路径换成本机路径。生成字库需要 Pillow。缺字时使用 Noto Sans SC，可用 `--noto` 指定字体路径。
+
 ```powershell
+node tools/examplepack.js
+python3 tools/fontpack.py --examples --inter "C:\Fonts\Inter.ttf" --fusion-bdf "C:\Fonts\fusion-pixel-12px-proportional-zh_hans.bdf"
 cd firmware/mvp
-pio run -e mvp                 # 编
-.\flash.ps1 -Port COM10        # 烧：bootloader + 分区表 + 固件 + 词库 + 读音包
+pio run -e mvp
+.\flash.ps1 -Port COM10
 ```
 
-`flash.ps1` 用 `esptool --before usb_reset` 进下载模式，然后按分区偏移写四样东西：
+固件只有一个构建版本。烧录脚本会同时写入词库、读音包和例句包。例句包与生成的字库保存在本地构建目录。现有词库和读音包不用重做。
 
 | 地址 | 内容 |
 |---|---|
-| 0x0 | bootloader |
+| 0x0 | 引导程序 |
 | 0x8000 | 分区表 |
 | 0x10000 | 固件 |
 | 0x210000 | 词库 `data/db/cet4.bin` |
 | 0x290000 | 读音包 `data/audio/pack/cet4_af_heart.bin` |
-
-分区表见 `partitions.csv`：app 2MB / words 512KB / audio 3.875MB / progress 128KB / coredump 64KB。
+| 0x6A0000 | 例句包 `.pio/local/cet4.examples.bin` |
 
 ## 数据从哪来
 
