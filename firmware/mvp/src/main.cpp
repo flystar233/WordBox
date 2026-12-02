@@ -15,6 +15,7 @@
 #include "font12l.h"
 #include "font_examples.h"
 #include "font_inter24.h"
+#include "font20.h"
 
 static int g_rot = 1;                    // 拿着时的方向
 static int view_w() { return (g_rot & 1) ? LCD_H : LCD_W; }
@@ -116,7 +117,7 @@ static void draw_footer(const char *hint, const char *count) {
 
 static void draw_examples(const char *word) {
     constexpr int rows = 5;
-    text_draw(6, 23, word, font_inter24_glyphs, font_inter24_count, font_inter24_bits, true);
+    text_draw(6, 23, word, font20_glyphs, font20_count, font20_bits, true);
     draw_rule(28);
     if (!*g_example) draw_body(48, g_examples_ready ? "无例句" : "未安装例句包");
     int row = 0;
@@ -202,7 +203,7 @@ static void draw_page() {
         draw_body(95, "上:读音 下:音量 菜单:返回");
     } else {
 
-    text_draw(6, 26, w, font_inter24_glyphs, font_inter24_count, font_inter24_bits, true);
+    text_draw(6, 26, w, font20_glyphs, font20_count, font20_bits, true);   // 20px 统一字体：英文和日文都能显示
     if (ph && *ph) text_draw(6, 42, ph, font12l_glyphs, font12l_count, font12l_bits, true);
     draw_rule(47);
 

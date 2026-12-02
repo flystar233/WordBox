@@ -46,8 +46,13 @@ for (const src of sources) {
     const bs = JSON.parse(fs.readFileSync(path.join(root, 'data', src.dir, 'books.json'), 'utf8'));
     const base = entries.length;
     for (const e of dict) {
-        const cn = (e.cn && e.cn.length) ? e.cn.slice(0, 2).join('\n') : '';
-        entries.push({ w: e.w || '', ph: e.ph || '', cn });
+        // 英语书：cn 是字符串数组；日语书：释义在 s[].cn，读音在 r
+        let cn = '';
+        if (Array.isArray(e.cn)) cn = e.cn.slice(0, 2).join('\n');
+        else if (Array.isArray(e.s)) cn = e.s.map(x => x.cn || '').filter(Boolean).slice(0, 2).join('\n');
+        else if (typeof e.cn === 'string') cn = e.cn;
+        const ph = e.ph || e.r || '';
+        entries.push({ w: e.w || '', ph, cn });
     }
     for (const b of bs) {
         books.push({
