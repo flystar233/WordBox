@@ -88,6 +88,8 @@ static Preferences g_prefs;
 enum class Page { Word, Examples, Settings };
 static Page g_page = Page::Word;
 static bool g_autoplay = true;
+static int g_vol_shift = 9;              // 9 = -6dB（默认，比原来的 -12dB 响一倍）
+static constexpr int kCarrierPrescale = 5;   // 80MHz/5 = 16MHz 载波，噪声更低
 static bool g_examples_ready = false;
 static char g_example[2048];
 static int g_example_page = 0;
@@ -176,10 +178,12 @@ static void draw_page() {
     if (g_page == Page::Examples) {
         draw_examples(w);
     } else if (g_page == Page::Settings) {
-        draw_body(22, "设置");
-        draw_body(49, g_autoplay ? "自动读音：开" : "自动读音：关");
-        draw_body(76, "上键 / 下键：切换");
-        draw_body(101, "菜单键：返回");
+        draw_body(20, "设置");
+        draw_body(45, g_autoplay ? "自动读音：开" : "自动读音：关");
+        char vol[32];
+        snprintf(vol, sizeof vol, "音量：-%d dB", (g_vol_shift - 8) * 6);
+        draw_body(70, vol);
+        draw_body(95, "上:读音 下:音量 菜单:返回");
     } else {
 
     text_draw(6, 26, w, font_inter24_glyphs, font_inter24_count, font_inter24_bits, true);
@@ -251,10 +255,18 @@ static void handle_key(int pin, bool longp) {
     }
     if (g_page == Page::Settings) {
         if (!longp) {
-            g_autoplay = !g_autoplay;
+            if (pin == PIN_KEY_UP) {
+                g_autoplay = !g_autoplay;
 #ifndef WC_DEBUG
-            g_prefs.putBool("autoplay", g_autoplay);
+                g_prefs.putBool("autoplay", g_autoplay);
 #endif
+            } else {
+                g_vol_shift = g_vol_shift >= 11 ? 9 : g_vol_shift + 1;   // -6 / -12 / -18 dB
+                audio_set(kCarrierPrescale, g_vol_shift);
+#ifndef WC_DEBUG
+                g_prefs.putInt("vol", g_vol_shift);
+#endif
+            }
             draw_page();
         }
     } else if (longp) {
@@ -310,6 +322,7 @@ static void init_keys() {
         pinMode(k.pin, INPUT_PULLUP);
         k.raw = k.down = digitalRead(k.pin) == LOW;
         k.suppress_release = k.down || ((wake_pins >> k.pin) & 1);
+        k.t0 = millis();
         k.t_change = millis();
     }
 }
@@ -351,9 +364,14 @@ void setup() {
     g_prefs.begin("wc", false);
     g_idx = g_prefs.getInt("idx", 0);
     g_autoplay = g_prefs.getBool("autoplay", true);
+    g_vol_shift = g_prefs.getInt("vol", 9);
 #endif
     diag_boot();
     diag_stage(10);
+#ifdef WC_KEYPROBE
+    diag_report(digitalRead(PIN_KEY_UP) == LOW ? 1 : 0,
+                (digitalRead(PIN_KEY_MENU) == LOW ? 1 : 0) | (digitalRead(PIN_KEY_DOWN) == LOW ? 2 : 0));
+#endif
 
     bool ok_db = db_open();
     g_examples_ready = ok_db && examples_open();
@@ -362,6 +380,7 @@ void setup() {
     diag_stage(12);
     bool ok_aud = audio_init();
     diag_stage(13);
+    if (ok_aud) audio_set(kCarrierPrescale, g_vol_shift);
     if (!ok_db || !ok_pk || !ok_aud) {
         if (!ok_db) diag_stage(30);
         if (!ok_pk) diag_stage(31);

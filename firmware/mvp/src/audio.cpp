@@ -27,7 +27,7 @@ static_assert(TIMER_CLOCK % (TIMER_DIVIDER * OUTPUT_RATE) == 0, "inexact audio t
 OpusDecoder *s_dec = nullptr;
 int16_t *s_pcm = nullptr;
 bool s_ready = false;
-int s_shift = 10;  // 默认保留原来约 -12 dB 的峰值输出
+int s_shift = 9;   // 默认 -6dB；实际值由 main 从 NVS 读出来再 audio_set
 volatile int s_end = 0, s_pos = 0;
 volatile bool s_playing = false;
 int s_phase = 0, s_error = 0;
@@ -98,7 +98,7 @@ bool audio_init() {
     sigmadelta_config_t cfg = {};
     cfg.channel = CHANNEL;
     cfg.sigmadelta_duty = 0;
-    cfg.sigmadelta_prescale = 10;
+    cfg.sigmadelta_prescale = 5;      // 80MHz/5 = 16MHz 载波（实测比 8MHz 干净）
     cfg.sigmadelta_gpio = PIN_AUD;
     if (sigmadelta_config(&cfg) != ESP_OK) { diag_stage(43); return false; }
 

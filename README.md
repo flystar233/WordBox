@@ -315,7 +315,8 @@ EDA 里两张 PCB 图，别导错：**PCB1 = 拨杆版**（SW1 是 TM-2023）→
 - 设备实测画面 docs/screens/mvp-device.png：从芯片帧缓存（progress 分区偏移 4096）导出解码，和预览一致
 - 一键烧录：`firmware/mvp/flash.cmd -Port COM10`（460800 波特率更稳）
 - 按键：上/下短按翻词、长按朗读；菜单短按朗读、长按深睡；60 秒无操作自动深睡
-- 音频：libopus 1.1.2 定点 → SDM **8 MHz 载波、音量 −12 dB**，播完拉低 GPIO21 关功放
+- 音频：libopus 1.1.2 定点 → SDM **16 MHz 载波、默认 −6 dB**（设置页可切 −6/−12/−18），播完拉低 GPIO21 关功放
+- 滤波：R17 1k + C27 **20nF**（两颗 10nF 并联）→ 截止 8 kHz、载波衰减 −54 dB；想更干净可换 22nF 或加第二级 RC（语音会变闷）
 - 坑：loopTask 栈必须 32KB（opus 解码）；不开 USB 串口（HWCDC 的 SOF 钩子会在 flash 写时崩）；flash 写前后要停音频定时器
 
 细节见 `firmware/mvp/README.md`。
