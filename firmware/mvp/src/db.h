@@ -1,19 +1,30 @@
-// 词库 + 读音包的读取（都从 flash 分区 mmap 进来，不用拷贝）
+// 词库（全局词典）+ 书目录 + 读音包目录 + 例句，全部按分区读
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
 
-bool db_open();                      // 词库分区
-bool pack_open();                    // 读音包分区
-int db_count();
-// 取第 i 个词：w / ph / cn 用指针返回（指向 mmap 区，不用释放）
+bool db_open();                 // 词典 + 书目录 + 例句分区（缺例句不算失败）
+int db_count();                 // 当前这本书的词数
 bool db_get(int i, const char **w, const char **ph, const char **cn);
-bool examples_open();
-bool examples_get(int i, char *out, uint32_t capacity);
-// 读音包：第 i 个词的包数；每包长度和指针
-int pack_count();
+uint32_t db_crc();
+
+// 书
+int books_count();
+const char *book_tag(int i);
+const char *book_name(int i);
+int book_words(int i);
+bool book_select(int i);
+int book_current();
+
+// 读音（当前书对应的包）
 int pack_frames(int i);
 bool pack_frame(int i, int k, const uint8_t **data, int *len);
-int pack_skip();                     // 开头要丢掉的样本数
-uint32_t db_crc();
+int pack_skip();
+int pack_count();
 uint32_t pack_crc();
+bool pack_ready();
+
+bool examples_open();
+
+// 例句（只有有例句的书才有）
+bool examples_get(int i, char *out, uint32_t capacity);

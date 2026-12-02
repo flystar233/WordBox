@@ -85,9 +85,11 @@ static void text_draw(int x, int ybase, const char *s, const G *g, int n, const 
 // ---------- 词库状态 ----------
 static int g_idx = 0;
 static Preferences g_prefs;
-enum class Page { Word, Examples, Settings };
+enum class Page { Word, Examples, Settings, Books };
 static Page g_page = Page::Word;
 static bool g_autoplay = true;
+static int g_book_cursor = 0;
+static int g_want_book = -1;
 static int g_vol_shift = 9;              // 9 = -6dB（默认，比原来的 -12dB 响一倍）
 static constexpr int kCarrierPrescale = 5;   // 80MHz/5 = 16MHz 载波，噪声更低
 static bool g_examples_ready = false;
@@ -171,11 +173,25 @@ static void fb_dump(int slot) {
 }
 #endif
 
+static void draw_books() {
+    draw_body(20, "选书");
+    for (int k = 0; k < 3; k++) {
+        int i = g_book_cursor - 1 + k;
+        if (i < 0 || i >= books_count()) continue;
+        char line[40];
+        snprintf(line, sizeof line, "%s%s %d", i == g_book_cursor ? ">" : " ", book_name(i), book_words(i));
+        draw_body(44 + k * 24, line);
+    }
+    draw_body(112, "上下选 菜单确定");
+}
+
 static void draw_page() {
     const char *w = "", *ph = "", *cn = "";
     if (!db_get(g_idx, &w, &ph, &cn)) return;
     st7305_clear(false);
-    if (g_page == Page::Examples) {
+    if (g_page == Page::Books) {
+        draw_books();
+    } else if (g_page == Page::Examples) {
         draw_examples(w);
     } else if (g_page == Page::Settings) {
         draw_body(20, "设置");
@@ -238,6 +254,29 @@ static void save_idx() {
 }
 
 static void handle_key(int pin, bool longp) {
+    if (g_page == Page::Books) {
+        if (pin == PIN_KEY_MENU) {
+            book_select(g_book_cursor);
+            g_idx = 0;
+#ifndef WC_DEBUG
+            g_prefs.putInt("book", g_book_cursor);
+            g_prefs.putInt("idx", 0);
+#endif
+            g_page = Page::Word;
+        } else if (!longp) {
+            g_book_cursor += (pin == PIN_KEY_UP ? -1 : 1);
+            if (g_book_cursor < 0) g_book_cursor = books_count() - 1;
+            if (g_book_cursor >= books_count()) g_book_cursor = 0;
+        }
+        draw_page();
+        return;
+    }
+    if (pin == PIN_KEY_UP && longp) {          // 长按上：选书
+        g_book_cursor = book_current();
+        g_page = Page::Books;
+        draw_page();
+        return;
+    }
     if (pin == PIN_KEY_MENU) {
         if (g_page == Page::Settings) {
             g_page = Page::Word;
@@ -331,7 +370,7 @@ static void init_keys() {
 #ifdef AUDIO_TEST
 void setup() {
     g_idx = 0;
-    db_open(); pack_open(); audio_init();
+    db_open(); audio_init();
     pinMode(PIN_AMP_EN, OUTPUT); digitalWrite(PIN_AMP_EN, LOW);
     pinMode(PIN_KEY_UP, INPUT_PULLUP);
     const int pr[4] = {10, 10, 5, 5};
@@ -365,6 +404,7 @@ void setup() {
     g_idx = g_prefs.getInt("idx", 0);
     g_autoplay = g_prefs.getBool("autoplay", true);
     g_vol_shift = g_prefs.getInt("vol", 9);
+    { int b = g_prefs.getInt("book", -1); if (b >= 0) g_want_book = b; }
 #endif
     diag_boot();
     diag_stage(10);
@@ -374,16 +414,18 @@ void setup() {
 #endif
 
     bool ok_db = db_open();
+    if (ok_db && g_want_book >= 0 && g_want_book < books_count()) book_select(g_want_book);
     g_examples_ready = ok_db && examples_open();
     diag_stage(11);
-    bool ok_pk = pack_open();
+    bool ok_pk = pack_ready();
     diag_stage(12);
     bool ok_aud = audio_init();
+    diag_report((ok_db ? 1u : 0u) | (ok_pk ? 2u : 0u) | (ok_aud ? 4u : 0u), (uint32_t)db_count());   // init 状态：bit0 db bit1 pack bit2 audio
     diag_stage(13);
     if (ok_aud) audio_set(kCarrierPrescale, g_vol_shift);
-    if (!ok_db || !ok_pk || !ok_aud) {
+    if (!ok_db || !ok_aud) {          // 读音包是可选的：这本书没读音就静音，不能挡住使用
         if (!ok_db) diag_stage(30);
-        if (!ok_pk) diag_stage(31);
+        if (!ok_pk) diag_stage(31);   // 只记录，不拦
         if (!ok_aud) diag_stage(32);
         #ifdef WC_DEBUG
         Serial.printf("init: db=%d pack=%d audio=%d\n", ok_db, ok_pk, ok_aud);
@@ -392,9 +434,29 @@ void setup() {
         while (1) delay(1000);
     }
     #ifdef WC_DEBUG
-    if (db_crc() != pack_crc()) Serial.printf("警告: 词库 CRC %08x 和读音包 %08x 不一致\n", db_crc(), pack_crc());
+    if (pack_ready() && pack_count() != db_count()) Serial.printf("警告: 本书 %d 词，读音包 %d 词\n", db_count(), pack_count());
     #endif
     if (g_idx >= db_count()) g_idx = 0;
+
+#ifdef WC_MB_SELFTEST
+    {
+        // 多书自检：结果打包进 diag_report(位掩码, 包词数)，下次开机能从 WCD2 记录里读出来
+        uint32_t mask = 0;
+        if (books_count() > 0) mask |= 1u << 0;
+        int ok = 0;
+        for (int i = 0; i < books_count(); i++) {
+            if (!strcmp(book_tag(i), "ox3000")) { ok = book_select(i) ? 1 : -1; break; }
+        }
+        if (ok > 0) mask |= 1u << 1;
+        const char *a = "", *b = "", *c = "";
+        if (db_get(0, &a, &b, &c)) mask |= 1u << 2;
+        if (pack_ready()) mask |= 1u << 3;
+        if (ok > 0 && audio_play(0)) mask |= 1u << 4;
+        diag_report(mask, (uint32_t)pack_count());
+        g_idx = 0;
+        book_select(0);
+    }
+#endif
 
     st7305_on();
     diag_stage(14);
