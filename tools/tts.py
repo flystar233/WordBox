@@ -125,7 +125,6 @@ def main():
     ap.add_argument('--words', default='', help='只合成这些词（逗号分隔的写法），在整套词库里找，不用 --book')
     ap.add_argument('--vv-url', default='http://127.0.0.1:50021')
     ap.add_argument('--speed', type=float, default=1.0, help='语速，0.85 更从容（默认 1.0）')
-    ap.add_argument('--ipa', action='store_true', help='英语按 eCDICT 音标合成（is_phonemes），读音更标准')
     ap.add_argument('--voice', default='af_heart')
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--part', default='1/1')
@@ -176,21 +175,21 @@ def main():
         if lang == 'ja':
             from misaki import ja
             g2p = ja.JAG2P()
+        else:
+            from misaki import en
+            g2p = en.G2P(trf=False, british=a.voice.startswith('b'))   # 美音/英音按音色首字母选
 
-    ipa = {}
-    if a.ipa and not a.voice.startswith('vv'):
-        import zipfile, csv, io
-        zp = os.path.join(ROOT, 'data', 'src', 'ecdict', 'ecdict.zip')
-        with zipfile.ZipFile(zp) as z, z.open('ecdict.csv') as f:
-            for row in csv.DictReader(io.TextIOWrapper(f, encoding='utf-8')):
-                ph = (row.get('phonetic') or '').strip()
-                if ph:
-                    ipa[row['word'].lower()] = ph
-
-    def to_ipa(s):
-        # eCDICT 用 : ' , 表示长音/主重音/次重音，Kokoro 的音素表用 ː ˈ ˌ
-        return (s.replace(':', 'ː').replace("'", 'ˈ').replace(',', 'ˌ')
-                 .replace('ɡ', 'g').replace('ɚ', 'əɹ').replace('ɝ', 'əɹ'))
+    # 念错的词单独修：data/audio/override.txt 一行「词=念法」，念法写能读对的拼写（如 read=reed）
+    override = {}
+    ovp = os.path.join(ROOT, 'data', 'audio', 'override.txt')
+    if os.path.exists(ovp):
+        with open(ovp, encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith('#') or '=' not in line:
+                    continue
+                k_, v_ = line.split('=', 1)
+                override[k_.strip().lower()] = v_.strip()
 
     t0, fails, kana_used = time.time(), [], []
     for j, (e, text) in enumerate(todo):
@@ -201,14 +200,9 @@ def main():
                     kana_used.append(f'{e["w"]}（词库 {reading_of(e)}，{used}）')
             elif g2p:
                 samples, sr = k.create(g2p(text)[0], voice=a.voice, speed=a.speed, is_phonemes=True)
-            elif ipa:
-                ph = ipa.get(text.strip().lower())
-                if ph:
-                    samples, sr = k.create(to_ipa(ph), voice=a.voice, speed=a.speed, is_phonemes=True)
-                else:
-                    samples, sr = k.create(text, voice=a.voice, speed=a.speed, lang=lang)
             else:
-                samples, sr = k.create(text, voice=a.voice, speed=a.speed, lang=lang)
+                ipa = g2p(override.get(text.strip().lower(), text))[0]
+                samples, sr = k.create(ipa, voice=a.voice, speed=a.speed, is_phonemes=True)
             buf = io.BytesIO()
             sf.write(buf, tidy(samples, sr), 16000, subtype='PCM_16', format='WAV')
             dst = os.path.join(out, key_of(lang, text) + '.opus')

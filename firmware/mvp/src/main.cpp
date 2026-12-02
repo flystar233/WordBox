@@ -198,6 +198,35 @@ static void draw_books() {
     draw_body(112, "上下选 菜单确定");
 }
 
+
+// ---------- 电量 ----------
+static int battery_mv() {
+    int sum = 0;
+    for (int i = 0; i < 8; i++) sum += analogReadMilliVolts(PIN_VBAT);
+    return (sum / 8) * 2;                    // 1M/1M 分压
+}
+
+static int battery_percent(int mv) {
+    if (mv >= 4150) return 100;
+    if (mv <= 3400) return 0;
+    if (mv >= 3800) return 60 + (mv - 3800) * 40 / 350;
+    return (mv - 3400) * 60 / 400;
+}
+
+static void draw_battery() {
+    const int pct = battery_percent(battery_mv());
+    const int iw = 16, ih = 9;
+    const int ix = view_w() - 6 - iw - 3, iy = 5;
+    for (int x = 0; x < iw; x++) { lpix(ix + x, iy, true); lpix(ix + x, iy + ih - 1, true); }
+    for (int y = 0; y < ih; y++) { lpix(ix, iy + y, true); lpix(ix + iw - 1, iy + y, true); }
+    for (int y = 2; y < ih - 2; y++) lpix(ix + iw, iy + y, true);
+    const int fill = (iw - 4) * pct / 100;
+    for (int x = 0; x < fill; x++) for (int y = 2; y < ih - 2; y++) lpix(ix + 2 + x, iy + y, true);
+    char txt[8];
+    snprintf(txt, sizeof txt, "%d", pct);      // 不显示百分号，避免挤到电池图标
+    text_draw(ix - 7 - 22, iy + 8, txt, font_examples_glyphs, font_examples_count, font_examples_bits, true);
+}
+
 static void draw_page() {
     const char *w = "", *ph = "", *cn = "";
     if (!db_get(g_idx, &w, &ph, &cn)) return;
@@ -258,6 +287,7 @@ static void draw_page() {
     snprintf(foot, sizeof foot, "%d / %d", g_idx + 1, db_count());
     draw_footer(g_examples_ready ? "菜单: 例句" : "", foot);
     }
+    draw_battery();
     st7305_flush();
 #if defined(WC_FB_DUMP) || defined(WC_FB_SCAN)
     fb_dump(0);
@@ -429,6 +459,7 @@ void setup() {
     }
 #endif
     gpio_deep_sleep_hold_dis();
+    analogSetPinAttenuation(PIN_VBAT, ADC_11db);
     pinMode(PIN_AMP_EN, OUTPUT); digitalWrite(PIN_AMP_EN, LOW);
     pinMode(PIN_AUD, OUTPUT); digitalWrite(PIN_AUD, LOW);
     init_keys();

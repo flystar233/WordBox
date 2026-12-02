@@ -23,7 +23,7 @@ const root = path.resolve(__dirname, '..');
 const FFMPEG = 'C:/Users/LucianXu/ffmpeg/ffmpeg-8.0.1-essentials_build/ffmpeg-8.0.1-essentials_build/bin/ffmpeg.exe';
 const [tag, voice = 'af_heart', ...flags] = process.argv.slice(2);
 if (!tag) { console.log('用法：node tools/audiopack.js <书 tag> <音色> [--check]'); process.exit(1); }
-const LANG = { a: ['en-us', 0], b: ['en-gb', 1], j: ['ja', 2], v: ['ja', 2] }[voice[0]];   // vvN = VOICEVOX 日语
+const LANG = { a: ['en-us', 0], b: ['en-gb', 1], j: ['ja', 2], v: ['ja', 2], n: ['ja', 2] }[voice[0]];   // vvN/vv11 = VOICEVOX 日语；nanami = edge 日语
 
 // ---------- 找书、算键（和 tts.py 一样）----------
 let group, dict, book;

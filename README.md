@@ -296,6 +296,10 @@ EDA 里两张 PCB 图，别导错：**PCB1 = 拨杆版**（SW1 是 TM-2023）→
 ### 读音
 
 - **合成**：`tools/tts.py`，去掉首尾静音、峰值统一到 −1dBFS，压成 16kHz 单声道 Opus 12kbps、60ms 一帧，存到 `data/audio/<音色>/<键>.opus`（键是文字的哈希，词库重新生成不用重合成）。已全部合成：英语 14522 个，日语 7996 个。
+- **换音色/换引擎**：python tools/tts.py --book ox3000 --voice af_heart --speed 0.85（Kokoro，本地、Apache 2.0）；
+  python tools/tts_edge.py --book ox3000 --voice en-US-AvaNeural --rate -10%（微软 edge-tts，在线、音质明显好，但**分发授权不明确，仅自用**）；
+  念错的词单独写：data/audio/override.txt 一行「词=念法」，再 --words 词1,词2 重做那几个；
+  打包链：	ts → audiopack.js <书> <音色> → audiodir.js <包>... → 烧 0x450000
 - **存档**：两万多个散 `.opus` 不进 git，一种音色打成一个 zip——`data/audio/af_heart.zip`（18.6MB）、`data/audio/vv11.zip`（7.5MB），一共两个文件。`tools/audiozip.js` 手写读 zip（Node 只有 zlib），打包和试听都直接从 zip 取，不用先解压；要给 `tts.py` 增量合成或者看单个文件，`node tools/audiozip.js extract <音色>` 解出目录，用完能删。
   - 英语：Kokoro（kokoro-onnx，Apache 2.0，可分发），按拼写合成，美音 af_heart，只用 CPU。
   - 日语：VOICEVOX 玄野武宏（`--voice vv11`），按汉字写法合成，同音词（橋 / 箸）声调分得开。引擎读出的读音和词库对不上时（如 音 读成おと、词库是おん），自动改用假名合成，共 398 个。用到读音的地方要署名 **VOICEVOX:玄野武宏**。
