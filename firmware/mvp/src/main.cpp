@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
 #include <esp_partition.h>
 #include <driver/gpio.h>
 #include <string.h>
@@ -11,9 +12,9 @@
 #include "audio.h"
 #include "diag.h"
 #include "st7305.h"
-#include "font12.h"
 #include "font12l.h"
-#include "font20.h"
+#include "font_examples.h"
+#include "font_inter24.h"
 
 static int g_rot = 1;                    // 拿着时的方向
 static int view_w() { return (g_rot & 1) ? LCD_H : LCD_W; }
@@ -35,7 +36,8 @@ static void lpix(int x, int y, bool black) {
 }
 
 // ---------- 点阵字 ----------
-static const Glyph *glyph_find(const Glyph *g, int n, uint16_t cp) {
+template <typename G>
+static const G *glyph_find(const G *g, int n, uint16_t cp) {
     int lo = 0, hi = n - 1;
     while (lo <= hi) {
         int mid = (lo + hi) / 2;
@@ -52,19 +54,21 @@ static int u8_next(const char *&s) {
     while (n-- > 0 && *s) cp = (cp << 6) | ((unsigned char)*s++ & 0x3F);
     return (int)cp;
 }
-static int text_w(const char *s, const Glyph *g, int n) {
+template <typename G>
+static int text_w(const char *s, const G *g, int n) {
     int w = 0;
     while (*s) {
         int cp = u8_next(s);
-        const Glyph *gl = glyph_find(g, n, (uint16_t)cp);
+        const G *gl = glyph_find(g, n, (uint16_t)cp);
         w += gl ? gl->w + 1 : 6;
     }
     return w;
 }
-static void text_draw(int x, int ybase, const char *s, const Glyph *g, int n, const uint8_t *bits, bool black) {
+template <typename G>
+static void text_draw(int x, int ybase, const char *s, const G *g, int n, const uint8_t *bits, bool black) {
     while (*s) {
         int cp = u8_next(s);
-        const Glyph *gl = glyph_find(g, n, (uint16_t)cp);
+        const G *gl = glyph_find(g, n, (uint16_t)cp);
         if (!gl) { x += 6; continue; }
         const uint8_t *bm = bits + gl->off;
         int stride = (gl->w + 7) / 8;
@@ -81,6 +85,75 @@ static void text_draw(int x, int ybase, const char *s, const Glyph *g, int n, co
 // ---------- 词库状态 ----------
 static int g_idx = 0;
 static Preferences g_prefs;
+enum class Page { Word, Examples, Settings };
+static Page g_page = Page::Word;
+static bool g_autoplay = true;
+static bool g_examples_ready = false;
+static char g_example[2048];
+static int g_example_page = 0;
+static int g_example_pages = 1;
+
+static void draw_body(int y, const char *text) {
+    text_draw(6, y, text, font_examples_glyphs, font_examples_count, font_examples_bits, true);
+}
+
+static void draw_rule(int y) {
+    for (int x = 6; x < view_w() - 6; ++x) lpix(x, y, true);
+}
+
+static void draw_footer(const char *hint, const char *count) {
+    const int baseline = view_h() - 4;
+    draw_rule(baseline - 13);
+    draw_body(baseline, hint);
+    const int width = text_w(count, font_examples_glyphs, font_examples_count);
+    text_draw(view_w() - 6 - width, baseline, count, font_examples_glyphs,
+              font_examples_count, font_examples_bits, true);
+}
+
+static void draw_examples(const char *word) {
+    constexpr int rows = 5;
+    text_draw(6, 23, word, font_inter24_glyphs, font_inter24_count, font_inter24_bits, true);
+    draw_rule(28);
+    if (!*g_example) draw_body(48, g_examples_ready ? "无例句" : "未安装例句包");
+    int row = 0;
+    const char *p = g_example;
+    while (*p) {
+        const char *start = p, *space = nullptr;
+        int width = 0;
+        while (*p && *p != '\n') {
+            const char *next = p;
+            const int cp = u8_next(next);
+            const auto *glyph = glyph_find(font_examples_glyphs, font_examples_count, (uint16_t)cp);
+            const int advance = glyph ? glyph->w + 1 : 6;
+            if (p != start && width + advance > view_w() - 12) break;
+            width += advance;
+            if (cp == ' ') space = p;
+            p = next;
+        }
+        if (*p && *p != '\n' && *p != ' ' && space && space > start) p = space;
+        if (row / rows == g_example_page) {
+            char line[256];  // 250 px 下，每行 UTF-8 字节数低于此限
+            const size_t n = p - start;
+            if (n < sizeof line) {
+                memcpy(line, start, n);
+                line[n] = 0;
+                draw_body(43 + 14 * (row % rows), line);
+            }
+        }
+        ++row;
+        while (*p == ' ') ++p;
+        if (*p == '\n') ++p;
+    }
+    g_example_pages = row ? (row + rows - 1) / rows : 1;
+    char foot[32];
+    if (g_example_pages > 1) {
+        snprintf(foot, sizeof foot, "%s%d / %d%s", g_example_page > 0 ? "< " : "",
+                 g_example_page + 1, g_example_pages, g_example_page + 1 < g_example_pages ? " >" : "");
+    } else {
+        snprintf(foot, sizeof foot, "%s", row ? "1 / 1" : "");
+    }
+    draw_footer("菜单: 返回", foot);
+}
 
 #if defined(WC_FB_DUMP) || defined(WC_FB_SCAN)
 // 把帧缓存写进 progress 分区第 slot 槽（偏移 4096 + slot*8192），电脑端读出来解码
@@ -100,9 +173,18 @@ static void draw_page() {
     const char *w = "", *ph = "", *cn = "";
     if (!db_get(g_idx, &w, &ph, &cn)) return;
     st7305_clear(false);
+    if (g_page == Page::Examples) {
+        draw_examples(w);
+    } else if (g_page == Page::Settings) {
+        draw_body(22, "设置");
+        draw_body(49, g_autoplay ? "自动读音：开" : "自动读音：关");
+        draw_body(76, "上键 / 下键：切换");
+        draw_body(101, "菜单键：返回");
+    } else {
 
-    text_draw(6, 26, w, font20_glyphs, font20_count, font20_bits, true);
+    text_draw(6, 26, w, font_inter24_glyphs, font_inter24_count, font_inter24_bits, true);
     if (ph && *ph) text_draw(6, 42, ph, font12l_glyphs, font12l_count, font12l_bits, true);
+    draw_rule(47);
 
     // 释义换行：最多 3 行，每行按宽度切
     int y = 62, line = 0;
@@ -117,7 +199,7 @@ static void draw_page() {
             const char *q = p;
             int cp = u8_next(q);
             if (cp == '\n') break;
-            const Glyph *gl = glyph_find(font12_glyphs, font12_count, (uint16_t)cp);
+            const auto *gl = glyph_find(font_examples_glyphs, font_examples_count, (uint16_t)cp);
             int adv = gl ? gl->w + 1 : 6;
             if (wpx + adv > maxw) break;
             wpx += adv;
@@ -129,7 +211,7 @@ static void draw_page() {
         if (len > 250) len = 250;
         memcpy(buf, start, len);
         buf[len] = 0;
-        text_draw(6, y, buf, font12_glyphs, font12_count, font12_bits, true);
+        draw_body(y, buf);
         y += 16;
         line++;
         if (*p == '\n') p++;
@@ -139,8 +221,8 @@ static void draw_page() {
     // 页脚：序号 / 总数
     char foot[32];
     snprintf(foot, sizeof foot, "%d / %d", g_idx + 1, db_count());
-    int fw = text_w(foot, font12_glyphs, font12_count);
-    text_draw(view_w() - 6 - fw, view_h() - 4, foot, font12_glyphs, font12_count, font12_bits, true);
+    draw_footer(g_examples_ready ? "菜单: 例句" : "", foot);
+    }
     st7305_flush();
 #if defined(WC_FB_DUMP) || defined(WC_FB_SCAN)
     fb_dump(0);
@@ -149,6 +231,46 @@ static void draw_page() {
 
 static void save_idx() {
     g_prefs.putInt("idx", g_idx);
+}
+
+static void handle_key(int pin, bool longp) {
+    if (pin == PIN_KEY_MENU) {
+        if (g_page == Page::Settings) {
+            g_page = Page::Word;
+        } else if (longp) {
+            g_page = Page::Settings;
+        } else if (g_page == Page::Examples) {
+            g_page = Page::Word;
+        } else {
+            examples_get(g_idx, g_example, sizeof g_example);
+            g_example_page = 0;
+            g_page = Page::Examples;
+        }
+        draw_page();
+        return;
+    }
+    if (g_page == Page::Settings) {
+        if (!longp) {
+            g_autoplay = !g_autoplay;
+#ifndef WC_DEBUG
+            g_prefs.putBool("autoplay", g_autoplay);
+#endif
+            draw_page();
+        }
+    } else if (longp) {
+        audio_play(g_idx);
+    } else if (g_page == Page::Examples) {
+        const int next = g_example_page + (pin == PIN_KEY_UP ? -1 : 1);
+        if (next >= 0 && next < g_example_pages) {
+            g_example_page = next;
+            draw_page();
+        }
+    } else {
+        g_idx = (g_idx + db_count() + (pin == PIN_KEY_UP ? -1 : 1)) % db_count();
+        save_idx();
+        draw_page();
+        if (g_autoplay) audio_play(g_idx);
+    }
 }
 
 static void deep_sleep_now() {
@@ -179,7 +301,7 @@ struct Key {
     uint32_t t0 = 0, t_change = 0;
 };
 static Key g_keys[] = {Key(PIN_KEY_UP), Key(PIN_KEY_MENU), Key(PIN_KEY_DOWN)};
-static bool sleep_pending = false;
+static constexpr uint32_t IDLE_SLEEP_MS = 60000;
 
 static void init_keys() {
     const bool gpio_wake = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO;
@@ -228,11 +350,13 @@ void setup() {
 #else
     g_prefs.begin("wc", false);
     g_idx = g_prefs.getInt("idx", 0);
+    g_autoplay = g_prefs.getBool("autoplay", true);
 #endif
     diag_boot();
     diag_stage(10);
 
     bool ok_db = db_open();
+    g_examples_ready = ok_db && examples_open();
     diag_stage(11);
     bool ok_pk = pack_open();
     diag_stage(12);
@@ -295,6 +419,10 @@ void setup() {
     #ifdef WC_DEBUG
     Serial.printf("MVP 就绪：%d 词，从第 %d 开始\n", db_count(), g_idx + 1);
     #endif
+#if !defined(WC_FB_SCAN) && !defined(WC_AUDIO_SCAN) && !defined(WC_SELFTEST)
+    // 冷启动时读当前词；唤醒、崩溃重启保持安静，避免重启后再次触发播放故障。
+    if (g_autoplay && esp_reset_reason() == ESP_RST_POWERON) audio_play(g_idx);
+#endif
 }
 
 #ifdef WC_DEBUG
@@ -353,24 +481,15 @@ void loop() {
                 if (k.suppress_release) { k.suppress_release = false; continue; }
                 bool longp = dur >= 700;
                 diag_key((uint8_t)(60 + (k.pin == PIN_KEY_UP ? 0 : k.pin == PIN_KEY_MENU ? 1 : 2)));
-                if (k.pin == PIN_KEY_UP) {
-                    if (longp) { audio_play(g_idx); }
-                    else { g_idx = (g_idx + db_count() - 1) % db_count(); save_idx(); draw_page(); }
-                } else if (k.pin == PIN_KEY_DOWN) {
-                    if (longp) { audio_play(g_idx); }
-                    else { g_idx = (g_idx + 1) % db_count(); save_idx(); draw_page(); }
-                } else {
-                    if (longp) { sleep_pending = true; }
-                    else { audio_play(g_idx); }
-                }
+                handle_key(k.pin, longp);
             }
         }
     }
-    if (millis() - last_key > 60000 || sleep_pending) {
-        const uint32_t now = millis();
+    const uint32_t now = millis();
+    if (now - last_key >= IDLE_SLEEP_MS) {
         bool ready = true;
         for (const auto &k : g_keys) {
-            if (k.pin != PIN_KEY_DOWN && (k.raw || k.down || now - k.t_change < 20)) ready = false;
+            if (k.raw || k.down || now - k.t_change < 20) ready = false;
         }
         if (ready) deep_sleep_now();
     }

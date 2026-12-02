@@ -10,6 +10,7 @@
 """
 import argparse
 import os
+import re
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
@@ -34,23 +35,30 @@ def glyph(font, ch):
     return dict(cp=ord(ch), w=w, h=h, xoff=x0, yoff=y0, adv=adv, bits=img.tobytes())
 
 
-def emit(name, glyphs, size, note):
+def emit(name, glyphs, size, note, out=OUT):
     glyphs.sort(key=lambda g: g['cp'])
     blob = b''
     table = []
     for g in glyphs:
         table.append((g['cp'], g['w'], g['h'], g['xoff'], g['yoff'], len(blob)))
         blob += g['bits']
-    path = os.path.join(OUT, name)
+    wide = name == 'font_examples.h'
+    if not wide and len(blob) > 65536:
+        raise ValueError(f'{name}: 字形位图超出 16 位偏移范围')
+    path = os.path.join(out, name)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(f'// {note}：{len(glyphs)} 字形，{size}px，1bpp\n')
         f.write('#pragma once\n#include <stdint.h>\n\n')
-        f.write('#ifndef WC_GLYPH_DEF\n#define WC_GLYPH_DEF\ntypedef struct { uint16_t cp; uint8_t w, h; int8_t xoff, yoff; uint16_t off; } Glyph;\n#endif\n')
+        if wide:
+            f.write('struct ExampleGlyph { uint16_t cp; uint8_t w, h; int8_t xoff, yoff; uint32_t off; };\n')
+        else:
+            f.write('#ifndef WC_GLYPH_DEF\n#define WC_GLYPH_DEF\ntypedef struct { uint16_t cp; uint8_t w, h; int8_t xoff, yoff; uint16_t off; } Glyph;\n#endif\n')
         f.write(f'static const uint8_t {name[:-2]}_bits[] = {{\n')
         for i in range(0, len(blob), 16):
             f.write('  ' + ','.join(str(b) for b in blob[i:i + 16]) + ',\n')
         f.write('};\n')
-        f.write(f'static const Glyph {name[:-2]}_glyphs[] = {{\n')
+        glyph_type = 'ExampleGlyph' if wide else 'Glyph'
+        f.write(f'static const {glyph_type} {name[:-2]}_glyphs[] = {{\n')
         for (cp, w, h, xo, yo, off) in table:
             f.write(f'  {{0x{cp:04X}, {w}, {h}, {xo}, {yo}, {off}}},\n')
         f.write('};\n')
@@ -59,10 +67,56 @@ def emit(name, glyphs, size, note):
     print(f'{name}: {len(glyphs)} 字形, 位图 {len(blob) / 1024:.1f} KB')
 
 
+def bdf_glyphs(path, chars):
+    wanted = {ord(c) for c in chars}
+    result = {}
+    with open(path, encoding='ascii', errors='replace') as f:
+        for block in f.read().split('STARTCHAR ')[1:]:
+            cp = int(re.search(r'^ENCODING (-?\d+)', block, re.M)[1])
+            if cp not in wanted:
+                continue
+            w, h, x, y = map(int, re.search(r'^BBX (\d+) (\d+) (-?\d+) (-?\d+)', block, re.M).groups())
+            if not w or not h:
+                continue
+            bits = bytes.fromhex(re.search(r'^BITMAP\n([\s\S]*?)\nENDCHAR', block, re.M)[1])
+            if len(bits) != (w + 7) // 8 * h:
+                raise ValueError(f'BDF 位图长度错误：U+{cp:04X}')
+            result[chr(cp)] = dict(cp=cp, w=w, h=h, xoff=x, yoff=-y-h, bits=bits)
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--chars', default=os.path.join(ROOT, 'data', 'db', 'cet4.chars.txt'))
+    ap.add_argument('--examples', action='store_true', help='生成本地例句字库，不改已提交的字库')
+    ap.add_argument('--inter', help='Inter 可变字体 TTF')
+    ap.add_argument('--fusion-bdf', help='Fusion Pixel 12 px 简体中文比例宽 BDF')
+    ap.add_argument('--noto', default=r'C:\Windows\Fonts\NotoSansSC-VF.ttf', help='缺字时使用的 Noto Sans SC 可变字体')
     a = ap.parse_args()
+    if a.examples:
+        if not a.inter or not a.fusion_bdf:
+            ap.error('--examples 需要 --inter 和 --fusion-bdf')
+        out = os.path.join(ROOT, 'firmware', 'mvp', '.pio', 'local')
+        with open(os.path.join(out, 'examples.chars.txt'), encoding='utf-8') as f:
+            chars = set(f.read())
+        with open(a.chars, encoding='utf-8') as f:
+            chars.update(f.read())
+        ascii_chars = {chr(c) for c in range(0x21, 0x7f)}
+        chars = {c for c in chars | ascii_chars if ' ' < c <= '\uffff'}
+        body = bdf_glyphs(a.fusion_bdf, chars)
+        fallback = ImageFont.truetype(a.noto, 12)
+        fallback.set_variation_by_axes([400])
+        latin = ImageFont.truetype(a.inter, 12)
+        latin.set_variation_by_axes([12, 400])
+        for c in chars - body.keys():
+            g = glyph(latin if c in ascii_chars else fallback, c)
+            if g:
+                body[c] = g
+        head = ImageFont.truetype(a.inter, 24)
+        head.set_variation_by_axes([24, 700])
+        emit('font_examples.h', list(body.values()), 12, 'Fusion Pixel BDF', out)
+        emit('font_inter24.h', [g for c in ascii_chars if (g := glyph(head, c))], 24, 'Inter Bold', out)
+        return
     chars = set(chr(c) for c in range(0x20, 0x7F))
     if os.path.exists(a.chars):
         chars |= set(open(a.chars, encoding='utf-8').read())
