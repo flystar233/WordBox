@@ -22,7 +22,9 @@ bool db_open() {
     if (!g_dbpart) return false;
     if (esp_partition_read(g_dbpart, 0, g_buf, 20) != ESP_OK) return false;
     if (memcmp(g_buf, "WCDB", 4) != 0) return false;
-    g_n = (int)rd32(g_buf + 8);
+    const uint32_t count = rd32(g_buf + 8);
+    if (g_dbpart->size < 24 || !count || count > (g_dbpart->size - 24) / 4) return false;
+    g_n = (int)count;
     g_crc = rd32(g_buf + 12);
     g_data0 = 20 + 4 * (g_n + 1);
     g_ix = (uint32_t *)malloc(4 * (g_n + 1));
@@ -37,7 +39,9 @@ bool pack_open() {
     if (esp_partition_read(g_pkpart, 0, g_buf, 20) != ESP_OK) return false;
     if (memcmp(g_buf, "WCAU", 4) != 0) return false;
     g_skip = rd16(g_buf + 10);
-    g_pn = (int)rd32(g_buf + 12);
+    const uint32_t count = rd32(g_buf + 12);
+    if (g_pkpart->size < 24 || !count || count > (g_pkpart->size - 24) / 4) return false;
+    g_pn = (int)count;
     g_pcrc = rd32(g_buf + 16);
     g_pdata0 = 20 + 4 * (g_pn + 1);
     g_pix = (uint32_t *)malloc(4 * (g_pn + 1));
@@ -57,51 +61,58 @@ static char s_w[128], s_ph[128], s_cn[512];
 
 bool db_get(int i, const char **w, const char **ph, const char **cn) {
     if (!g_dbpart || i < 0 || i >= g_n) return false;
-    uint32_t off = g_ix[i], len = g_ix[i + 1] - off;
+    const uint32_t off = g_ix[i], limit = g_ix[i + 1];
+    if (limit < off || limit > g_dbpart->size - g_data0) return false;
+    const uint32_t len = limit - off;
     if (len > sizeof g_buf) return false;
     if (esp_partition_read(g_dbpart, g_data0 + off, g_buf, len) != ESP_OK) return false;
     uint8_t *p = g_buf, *end = g_buf + len;
     struct { char *dst; int cap; } f[3] = {{s_w, sizeof s_w}, {s_ph, sizeof s_ph}, {s_cn, sizeof s_cn}};
     const char **out[3] = {w, ph, cn};
     for (int k = 0; k < 3; k++) {
-        int n = 0;
-        if (p < end) { n = *p++; }
-        if (p + n > end) n = (int)(end - p);
-        if (n > f[k].cap - 1) n = f[k].cap - 1;
+        if (p == end) return false;
+        const int bytes = *p++;
+        if (bytes > end - p) return false;
+        const int n = bytes < f[k].cap ? bytes : f[k].cap - 1;
         memcpy(f[k].dst, p, n);
         f[k].dst[n] = 0;
-        p += n;
+        p += bytes;
         *out[k] = f[k].dst;
     }
     return true;
 }
 
-int pack_frames(int i) {
-    if (!g_pkpart || i < 0 || i >= g_pn) return 0;
-    uint32_t off = g_pix[i], len = g_pix[i + 1] - off;
-    if (len > sizeof g_buf) return 0;
-    if (esp_partition_read(g_pkpart, g_pdata0 + off, g_buf, len) != ESP_OK) return 0;
-    int n = 0;
-    for (uint32_t j = 0; j < len; j += 1 + g_buf[j]) n++;
-    return n;
-}
-
-// 把第 i 个词的全部包读进 g_buf，返回数据区起点（在 g_buf 里）
+// 0 表示没有读音，-1 表示索引、读取或帧结构有误。
 static int load_word(int i) {
-    if (!g_pkpart || i < 0 || i >= g_pn) return -1;
-    uint32_t off = g_pix[i], len = g_pix[i + 1] - off;
+    if (!g_pkpart || !g_pix || i < 0 || i >= g_pn) return -1;
+    const uint32_t off = g_pix[i], end = g_pix[i + 1];
+    if (end < off || end > g_pkpart->size - g_pdata0) return -1;
+    const uint32_t len = end - off;
     if (len > sizeof g_buf) return -1;
-    if (esp_partition_read(g_pkpart, g_pdata0 + off, g_buf, len) != ESP_OK) return -1;
+    if (len && esp_partition_read(g_pkpart, g_pdata0 + off, g_buf, len) != ESP_OK) return -1;
     return (int)len;
 }
 
-bool pack_frame(int i, int k, const uint8_t **data, int *len) {
-    int total = load_word(i);
-    if (total < 0) return false;
+int pack_frames(int i) {
+    const int total = load_word(i);
+    if (total <= 0) return total;
     int n = 0;
-    for (int j = 0; j < total; j += 1 + g_buf[j]) {
-        if (n == k) { *data = g_buf + j + 1; *len = g_buf[j]; return true; }
-        n++;
+    for (int j = 0; j < total; n++) {
+        const int bytes = g_buf[j++];
+        if (!bytes || bytes > total - j) return -1;
+        j += bytes;
+    }
+    return n;
+}
+
+bool pack_frame(int i, int k, const uint8_t **data, int *len) {
+    const int total = load_word(i);
+    if (total <= 0 || k < 0) return false;
+    for (int j = 0; j < total; k--) {
+        const int bytes = g_buf[j++];
+        if (!bytes || bytes > total - j) return false;
+        if (k == 0) { *data = g_buf + j; *len = bytes; return true; }
+        j += bytes;
     }
     return false;
 }
