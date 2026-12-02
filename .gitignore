@@ -16,3 +16,17 @@ __pycache__/
 
 # PlatformIO 构建缓存
 .pio/
+
+# 只推代码：以下都是生成物/数据/模型，本机保留、不进仓库
+#   data/src/**            原始词典/模型（ecdict、oxford、jlpt、kokoro onnx 等）
+#   data/books*/**         词表 JSON（node tools/dbpack.js 的输入）
+#   data/audio/**          读音 opus/zip/pack（python tools/tts.py + audiodir.js 生成）
+#   data/db/**             词库二进制（node tools/dbpack.js）
+#   firmware/mvp/src/font*.h  字库（python tools/fontpack.py）
+#   docs/screens/**        截图（node tools/preview_ui.py 等生成）
+data/
+!data/audio/override.txt
+docs/screens/
+firmware/mvp/src/font12.h
+firmware/mvp/src/font12l.h
+firmware/mvp/src/font20.h
