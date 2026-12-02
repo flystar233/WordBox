@@ -90,10 +90,9 @@ static void fb_dump(int slot) {
     const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x42, "progress");
     if (!p || !fb) return;
     uint32_t off = 4096 + slot * 8192;
-    audio_lock();
-    esp_partition_erase_range(p, off, 4096);
-    esp_partition_write(p, off, fb, len);
-    audio_unlock();
+    if (len <= 0 || len > 8192 || off + 8192 > p->size) return;
+    if (esp_partition_erase_range(p, off, 8192) != ESP_OK ||
+        esp_partition_write(p, off, fb, len) != ESP_OK) diag_stage(DIAG_FB_ERROR);
 }
 #endif
 
@@ -153,20 +152,45 @@ static void save_idx() {
 }
 
 static void deep_sleep_now() {
+    static bool wake_config_failed = false;
+    if (wake_config_failed) return;
+    // 低电平触发：先等两个唤醒键松开，避免一入睡就被按住的键唤醒。
+    if (digitalRead(PIN_KEY_UP) == LOW || digitalRead(PIN_KEY_MENU) == LOW) return;
+    constexpr uint64_t wake_mask = (1ULL << PIN_KEY_UP) | (1ULL << PIN_KEY_MENU);
+    if (gpio_set_pull_mode((gpio_num_t)PIN_KEY_UP, GPIO_PULLUP_ONLY) != ESP_OK ||
+        gpio_set_pull_mode((gpio_num_t)PIN_KEY_MENU, GPIO_PULLUP_ONLY) != ESP_OK ||
+        esp_deep_sleep_enable_gpio_wakeup(wake_mask, ESP_GPIO_WAKEUP_GPIO_LOW) != ESP_OK) {
+        diag_stage(DIAG_WAKE_CONFIG_ERROR);
+        wake_config_failed = true;  // 本次运行不再尝试入睡，设备仍可使用
+        return;
+    }
+    diag_stage(DIAG_SLEEP);
     audio_mute();
     st7305_off();
     g_prefs.end();
-    gpio_sleep_set_direction((gpio_num_t)PIN_KEY_UP, GPIO_MODE_INPUT);
-    gpio_sleep_set_direction((gpio_num_t)PIN_KEY_MENU, GPIO_MODE_INPUT);
-    gpio_sleep_set_pull_mode((gpio_num_t)PIN_KEY_UP, GPIO_PULLUP_ONLY);
-    gpio_sleep_set_pull_mode((gpio_num_t)PIN_KEY_MENU, GPIO_PULLUP_ONLY);
-    esp_deep_sleep_enable_gpio_wakeup((1ULL << PIN_KEY_UP) | (1ULL << PIN_KEY_MENU), ESP_GPIO_WAKEUP_GPIO_LOW);
     esp_deep_sleep_start();
 }
 
 // ---------- 按键 ----------
-struct Key { int pin; bool down; bool raw; uint32_t t0; uint32_t t_change; };
-static Key g_keys[3] = {{PIN_KEY_UP, false, false, 0, 0}, {PIN_KEY_MENU, false, false, 0, 0}, {PIN_KEY_DOWN, false, false, 0, 0}};
+struct Key {
+    explicit Key(int gpio) : pin(gpio) {}
+    int pin;
+    bool down = false, raw = false, suppress_release = false;
+    uint32_t t0 = 0, t_change = 0;
+};
+static Key g_keys[] = {Key(PIN_KEY_UP), Key(PIN_KEY_MENU), Key(PIN_KEY_DOWN)};
+static bool sleep_pending = false;
+
+static void init_keys() {
+    const bool gpio_wake = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO;
+    const uint64_t wake_pins = gpio_wake ? esp_sleep_get_gpio_wakeup_status() : 0;
+    for (auto &k : g_keys) {
+        pinMode(k.pin, INPUT_PULLUP);
+        k.raw = k.down = digitalRead(k.pin) == LOW;
+        k.suppress_release = k.down || ((wake_pins >> k.pin) & 1);
+        k.t_change = millis();
+    }
+}
 
 
 #ifdef AUDIO_TEST
@@ -194,9 +218,7 @@ void setup() {
     gpio_deep_sleep_hold_dis();
     pinMode(PIN_AMP_EN, OUTPUT); digitalWrite(PIN_AMP_EN, LOW);
     pinMode(PIN_AUD, OUTPUT); digitalWrite(PIN_AUD, LOW);
-    pinMode(PIN_KEY_UP, INPUT_PULLUP);
-    pinMode(PIN_KEY_MENU, INPUT_PULLUP);
-    pinMode(PIN_KEY_DOWN, INPUT_PULLUP);
+    init_keys();
     #ifdef WC_DEBUG
     Serial.begin(115200);
     #endif
@@ -261,12 +283,13 @@ void setup() {
     {
         g_idx = 0;
         draw_page();
-        audio_play(g_idx);                       // 词 0
+        const bool first = audio_play(g_idx);
         g_idx = 1;
-        save_idx();                              // 走 NVS + 音频锁
+        save_idx();
         draw_page();
-        audio_play(g_idx);                       // 词 1
-        diag_stage(9);                           // 9 = 自检跑完
+        const bool second = audio_play(g_idx);
+        diag_stage(9);
+        diag_selftest(first, second);
     }
 #endif
     #ifdef WC_DEBUG
@@ -312,13 +335,13 @@ void loop() {
     debug_cmd();
 #endif
     static uint32_t last_key = millis();
-    if (millis() - last_key > 60000) deep_sleep_now();   // 60 秒没按键就睡
 
     for (auto &k : g_keys) {
         bool raw = digitalRead(k.pin) == LOW;
         if (raw != k.raw) { k.raw = raw; k.t_change = millis(); }
         if (millis() - k.t_change < 20) continue;   // 消抖 20ms
         bool d = k.raw;
+        if (!d && !k.down) k.suppress_release = false;
         if (d != k.down) {
             k.down = d;
             if (d) {
@@ -327,8 +350,9 @@ void loop() {
             } else {
                 uint32_t dur = millis() - k.t0;
                 last_key = millis();
+                if (k.suppress_release) { k.suppress_release = false; continue; }
                 bool longp = dur >= 700;
-                diag_stage((uint8_t)(60 + (k.pin == PIN_KEY_UP ? 0 : k.pin == PIN_KEY_MENU ? 1 : 2)));
+                diag_key((uint8_t)(60 + (k.pin == PIN_KEY_UP ? 0 : k.pin == PIN_KEY_MENU ? 1 : 2)));
                 if (k.pin == PIN_KEY_UP) {
                     if (longp) { audio_play(g_idx); }
                     else { g_idx = (g_idx + db_count() - 1) % db_count(); save_idx(); draw_page(); }
@@ -336,11 +360,19 @@ void loop() {
                     if (longp) { audio_play(g_idx); }
                     else { g_idx = (g_idx + 1) % db_count(); save_idx(); draw_page(); }
                 } else {
-                    if (longp) { deep_sleep_now(); }
+                    if (longp) { sleep_pending = true; }
                     else { audio_play(g_idx); }
                 }
             }
         }
+    }
+    if (millis() - last_key > 60000 || sleep_pending) {
+        const uint32_t now = millis();
+        bool ready = true;
+        for (const auto &k : g_keys) {
+            if (k.pin != PIN_KEY_DOWN && (k.raw || k.down || now - k.t_change < 20)) ready = false;
+        }
+        if (ready) deep_sleep_now();
     }
     delay(8);
 }
