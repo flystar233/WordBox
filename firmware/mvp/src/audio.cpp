@@ -113,7 +113,7 @@ bool audio_init() {
     if (timer_init(TIMER_GROUP, TIMER_INDEX, &timer) != ESP_OK ||
         timer_set_counter_value(TIMER_GROUP, TIMER_INDEX, 0) != ESP_OK ||
         timer_set_alarm_value(TIMER_GROUP, TIMER_INDEX, TIMER_CLOCK / TIMER_DIVIDER / OUTPUT_RATE) != ESP_OK ||
-        timer_isr_callback_add(TIMER_GROUP, TIMER_INDEX, output_sample, nullptr, ESP_INTR_FLAG_IRAM) != ESP_OK) {
+        timer_isr_callback_add(TIMER_GROUP, TIMER_INDEX, output_sample, nullptr, 0) != ESP_OK) {
         diag_stage(44);
         return false;
     }

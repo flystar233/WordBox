@@ -419,7 +419,10 @@ void setup() {
     diag_stage(11);
     bool ok_pk = pack_ready();
     diag_stage(12);
-    bool ok_aud = audio_init();
+    bool ok_aud = true;
+#ifndef WC_NO_AUDIO
+    ok_aud = audio_init();
+#endif
     diag_report((ok_db ? 1u : 0u) | (ok_pk ? 2u : 0u) | (ok_aud ? 4u : 0u), (uint32_t)db_count());   // init 状态：bit0 db bit1 pack bit2 audio
     diag_stage(13);
     if (ok_aud) audio_set(kCarrierPrescale, g_vol_shift);
@@ -486,6 +489,11 @@ void setup() {
 #ifdef WC_SELFTEST
     // 自检：翻一次 + 连播两个词，把阶段和次数写进诊断块，读分区就能确认整条链路
     {
+        // 自检前先切到有读音的书
+        for (int i = 0; i < books_count(); i++) {
+            if (!strcmp(book_tag(i), "ox3000")) { book_select(i); break; }
+        }
+        diag_report((uint32_t)pack_count(), (uint32_t)pack_frames(0));   // 包数/帧数
         g_idx = 0;
         draw_page();
         const bool first = audio_play(g_idx);
