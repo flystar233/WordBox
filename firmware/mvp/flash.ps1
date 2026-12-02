@@ -23,7 +23,7 @@ $images = @(
   '0x210000', "$local\dict.bin",
   '0x410000', "$local\books.bin",
   '0x450000', "$local\audio.bin",
-  '0x850000', "$local\cet4.examples.bin"
+  '0xC50000', "$local\cet4.examples.bin"
 )
 for ($i = 1; $i -lt $images.Count; $i += 2) {
     if (-not (Test-Path $images[$i] -PathType Leaf)) { throw "缺文件: $($images[$i])" }

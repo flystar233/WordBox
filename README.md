@@ -309,8 +309,9 @@ EDA 里两张 PCB 图，别导错：**PCB1 = 拨杆版**（SW1 是 TM-2023）→
 
 `firmware/mvp/` 是能当单词机用的第一版固件：CET4 3836 词、opus 读音、翻词、深睡。
 
-- 自定义分区：app 2MB / words 512KB / audio 3.875MB / progress 128KB / coredump 64KB
-- 词库 `data/db/cet4.bin`（`node tools/dbpack.js cet4`），字库 `firmware/mvp/src/font*.h`（`python tools/fontpack.py`）
+- 自定义分区：app 2MB / dict 2MB / books 256KB / audio 8MB / examples 1.5MB / progress + coredump，16MB 还剩 2MB
+- 词库 `firmware/mvp/.pio/local/dict.bin`（`node tools/dictpack.js`，**15 本书 22518 词**），读音区 `audio.bin`（`node tools/audiodir.js`，默认牛津3000 + N2）
+- 选书：**长按「上」**进选书页（上/下 翻，菜单确定）；设置页长按菜单（上=自动读音，下=音量）
 - 版式预览 `python tools/preview_ui.py [序号]` → `docs/screens/mvp-preview.png`
 - 设备实测画面 docs/screens/mvp-device.png：从芯片帧缓存（progress 分区偏移 4096）导出解码，和预览一致
 - 一键烧录：`firmware/mvp/flash.cmd -Port COM10`（460800 波特率更稳）
