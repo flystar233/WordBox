@@ -32,6 +32,7 @@ int s_shift = 9;   // 默认 -6dB；实际值由 main 从 NVS 读出来再 audio
 volatile int s_end = 0, s_pos = 0;
 volatile bool s_playing = false;
 int s_phase = 0, s_error = 0;
+constexpr int kSpeed = 9;   // 0.9 倍速，听感更从容（10 = 原速）
 
 inline __attribute__((always_inline)) void write_duty(int duty) {
     // RMW 保留同一寄存器中的分频值。
@@ -56,8 +57,10 @@ bool IRAM_ATTR output_sample(void *) {
     const int duty = rounded > 127 ? 127 : rounded < -128 ? -128 : rounded;
     s_error = (duty == rounded) ? input - duty * step : 0;
     write_duty(duty);
-    if (++s_phase == OUTPUT_RATE / RATE) {
-        s_phase = 0;
+    // 变调不变速会麻烦，这里用「每个样本多放几次」实现整体放慢：speed=9 就是 0.9 倍速
+    s_phase += kSpeed;
+    if (s_phase >= 10 * (OUTPUT_RATE / RATE)) {
+        s_phase -= 10 * (OUTPUT_RATE / RATE);
         s_pos = pos + 1;
     }
     return false;

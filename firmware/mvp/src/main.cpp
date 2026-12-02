@@ -420,8 +420,10 @@ void setup() {
         const uint32_t selres = (uint32_t)sel;
         const uint32_t pf = (uint32_t)pack_frames(0);
         bool aud = audio_init();
+        const uint32_t t0 = millis();
         bool played = aud && audio_play(0);
-        dbg_report4(pc, pf, (aud ? 2u : 0u) | (played ? 1u : 0u), (uint32_t)audio_dbg(2));
+        const uint32_t dt = millis() - t0;
+        dbg_report4(pc, pf, dt, (aud ? 2u : 0u) | (played ? 1u : 0u));
         while (1) delay(1000);
     }
 #endif
