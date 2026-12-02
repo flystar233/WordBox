@@ -421,21 +421,7 @@ void setup() {
         const uint32_t pf = (uint32_t)pack_frames(0);
         bool aud = audio_init();
         bool played = aud && audio_play(0);
-        {
-            const esp_partition_t *pa = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x44, "audio");
-            uint8_t h[16] = {0}, r[8] = {0};
-            uint32_t magic = 0, cnt = 0, tag0 = 0;
-            if (pa) {
-                esp_partition_read(pa, 0, h, 16);
-                esp_partition_read(pa, 16, r, 8);
-                magic = (uint32_t)h[0] | ((uint32_t)h[1] << 8) | ((uint32_t)h[2] << 16) | ((uint32_t)h[3] << 24);
-                cnt = h[5];
-                tag0 = (uint32_t)r[0] | ((uint32_t)r[1] << 8) | ((uint32_t)r[2] << 16) | ((uint32_t)r[3] << 24);
-            }
-            char tg[8] = {0};
-            if (books_count() > 9) { memcpy(tg, book_tag(9), 7); }
-            dbg_report4(selres, (uint32_t)pack_count(), (uint32_t)db_count(), (uint32_t)book_current());
-        }
+        dbg_report4(pc, pf, (aud ? 2u : 0u) | (played ? 1u : 0u), (uint32_t)audio_dbg(2));
         while (1) delay(1000);
     }
 #endif
