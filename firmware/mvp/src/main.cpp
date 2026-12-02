@@ -92,7 +92,7 @@ static bool g_autoplay = true;
 static bool g_auto_sleep = false;        // 自动深睡：默认关，免得屏幕黑掉看着像死机
 static int g_book_cursor = 0;
 static int g_want_book = -1;
-static int g_vol_shift = 9;              // 9 = -6dB（默认，比原来的 -12dB 响一倍）
+static int g_vol_shift = 8;              // 8 = 0dB（默认最大声）；9/10/11 = -6/-12/-18dB
 static constexpr int kCarrierPrescale = 5;   // 80MHz/5 = 16MHz 载波，噪声更低
 static bool g_examples_ready = false;
 static char g_example[2048];
@@ -210,7 +210,8 @@ static void draw_page() {
         draw_body(20, "设置");
         draw_body(45, g_autoplay ? "自动读音：开" : "自动读音：关");
         char vol[32];
-        snprintf(vol, sizeof vol, "音量：-%d dB", (g_vol_shift - 8) * 6);
+        if (g_vol_shift == 8) snprintf(vol, sizeof vol, "音量：0 dB（最大）");
+        else snprintf(vol, sizeof vol, "音量：-%d dB", (g_vol_shift - 8) * 6);
         draw_body(62, vol);
         draw_body(84, g_auto_sleep ? "自动深睡：开" : "自动深睡：关");
         draw_body(106, "上:读音 下:音量 长按菜单:深睡");
@@ -322,7 +323,7 @@ static void handle_key(int pin, bool longp) {
                 g_prefs.putBool("autoplay", g_autoplay);
 #endif
             } else {
-                g_vol_shift = g_vol_shift >= 11 ? 9 : g_vol_shift + 1;   // -6 / -12 / -18 dB
+                g_vol_shift = g_vol_shift >= 11 ? 8 : g_vol_shift + 1;   // 0 / -6 / -12 / -18 dB
                 audio_set(kCarrierPrescale, g_vol_shift);
 #ifndef WC_DEBUG
                 g_prefs.putInt("vol", g_vol_shift);
@@ -442,7 +443,7 @@ void setup() {
     g_idx = g_prefs.getInt("idx", 0);
     g_autoplay = g_prefs.getBool("autoplay", true);
     g_auto_sleep = g_prefs.getBool("sleep", false);
-    g_vol_shift = g_prefs.getInt("vol", 9);
+    g_vol_shift = g_prefs.getInt("vol", 8);
     { int b = g_prefs.getInt("book", -1); if (b >= 0) g_want_book = b; }
 #endif
     diag_boot();
