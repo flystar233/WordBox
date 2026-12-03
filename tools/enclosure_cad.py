@@ -102,7 +102,8 @@ LED_THIN = 0.42                                  # 充电灯：内侧挖到只�
 PIN_TIP, PIN_TIP_L, PIN_BODY, PIN_ROOT = None, 0.7, 3.0, 3.6
 KEY_ZC = 0.85                                    # 推杆中心离 PCB 上表面的高度（EVQPUC02K 高 1.65）★
 KEY_TIP_Y = 27.72                                # 推杆最外沿的 y（EDA 外框伸出板边 0.72，偏保守）★ 实物量了改
-KEY_PRELOAD_GAP = 0.05                           # 按钮凸缘离推杆留的间隙
+KEY_PRELOAD_GAP = 0.20                           # 按钮凸缘离推杆留的间隙（避免首层象脚/贴片公差把开关压死）
+BTN_BAR = (3.4, 1.0, 0.35)                       # 中键顶面盲按定位棱：长(x) × 底宽(z) × 凸高(y)
 # RESET / BOOT 不开针孔（11-17 定：要按就拆后盖）；轻触开关高度只用在碰撞检查 ★
 SW_TACT_H = 2.0
 # 喇叭出声孔（11-26 四版）：不要沉台了，就在 1.5 厚的后盖平板上开 4 条长圆孔。
@@ -465,16 +466,25 @@ def jog_tongue():
     return t
 
 def buttons():
-    """三个按钮（装好时的位置）：凸缘 + 按钮头，按钮头外端倒角"""
+    """三个按钮（装好时的位置）：凸缘（背面 0.2 倒角消首层象脚）+ 按钮头 + 中键顶面盲按定位棱"""
     skin_in, fl_in = Y1 - BTN_SKIN, KEY_TIP_Y + KEY_PRELOAD_GAP
     out = []
-    for ref, _ in KEYS:
+    for ref, mark in KEYS:
         kx, kz = PART[ref]['x'], Z_PCBTOP + KEY_ZC
         fl = (cq.Workplane('XY').box(BTN_FL[0], skin_in - fl_in, BTN_FL[1], centered=(True, False, True))
-              .edges('|Y').fillet(0.6).translate((kx, fl_in, kz)))
+              .edges('|Y').fillet(0.6).faces('<Y').edges().chamfer(0.2).translate((kx, fl_in, kz)))
         cap = (cq.Workplane('XY').box(BTN_CAP[0], Y1 + BTN_PROUD - skin_in + 0.01, BTN_CAP[1], centered=(True, False, True))
                .edges('|Y').fillet(BTN_R).faces(">Y").edges().chamfer(0.4).translate((kx, skin_in - 0.01, kz)))
-        out.append(fl.union(cap))
+        btn = fl.union(cap)
+        if mark == 'bar':
+            # 中键顶面横向定位棱（打印时顶面朝上，45° 梯形截面免支撑，盲按一摸即识）
+            bl, bw, bh = BTN_BAR
+            y_top = Y1 + BTN_PROUD
+            ridge = (cq.Workplane('XZ').workplane(offset=-(y_top - 0.02))
+                     .center(kx, kz).rect(bl, bw)
+                     .workplane(offset=-(bh + 0.02)).rect(bl - 2 * bh, bw - 2 * bh).loft())
+            btn = btn.union(ridge)
+        out.append(btn)
     return out
 
 # ───────── 后盖 ─────────
@@ -488,6 +498,8 @@ def cover():
     c = cover_inside(c)
     if JOG:
         c = c.union(jog_tongue())
+    else:
+        c = c.union(button_tongues())
     for x, y in SCREWS:
         c = c.cut(cyl(x, y, Z_BATT1 - 0.1, Z_TOP + 0.1, SCREW_CLR))
         c = c.cut(cone(x, y, Z_TOP - (SCREW_CSK - SCREW_CLR) / 2, Z_TOP + 0.01, SCREW_CLR, SCREW_CSK + 0.02))
@@ -505,6 +517,27 @@ def cover():
     notes.append(f'后盖：{X1 - X0:.1f} × {Y1 - Y0:.2f} 平板，左端 2 个过孔 ø{SCREW_CLR} + 90° 沉头孔 ø{SCREW_CSK}；长墙内侧对齐边 {t} × {h}；'
                  f'右端 2 个凸台（5 宽，底孔四周 ≥ 1.65），横底孔 ø{SCREW_PILOT} 深 ' + '、'.join(f'{d:.1f}' for d in deps))
     return c
+
+def button_tongues():
+    """三键版后盖限位舌片：垂直插进前壳按键墙的三条竖槽，封住槽口并抑制按钮 Z 向窜动。
+    内侧与后盖长边对齐边相连增强根部，底面停在按键窝顶面以上 0.15（不碰推杆与按钮凸缘）。"""
+    t_lip, _ = COVER_LIP
+    ya = IY1 - 0.1 - t_lip                     # 与对齐边内侧对齐，根部连成一体
+    yb = key_channel_face() - 0.15             # 离竖槽底留 0.15 间隙
+    kz = Z_PCBTOP + KEY_ZC
+    zt = kz + (BTN_FL[1] + 2 * BTN_CLR) / 2    # 按钮窝直段顶面
+    z0 = zt + 0.15                             # 离凸缘顶面 0.30，留出按压与打印公差
+    res = None
+    for ref, _ in KEYS:
+        kx = PART[ref]['x']
+        ca = kx - KEY_ACT_W / 2 - 0.3 + 0.15
+        cb = kx + KEY_ACT_W / 2 + SLIDE + GAP + 0.3 - 0.15
+        tg = box(ca, ya, z0, cb, yb, Z_BATT1 + 0.01)
+        # 下端朝外沿 0.3 倒角，合盖插入竖槽时自动导向不刮边
+        tg = tg.cut(prism_x(ca - 0.1, cb + 0.1, [(yb - 0.3, z0 - 0.01), (yb + 0.01, z0 - 0.01), (yb + 0.01, z0 + 0.3)]))
+        res = tg if res is None else res.union(tg)
+    notes.append(f'按钮限位舌片：3 条插进按键竖槽，y {ya:.2f}～{yb:.2f}、z {z0:.2f}～{Z_BATT1:.2f}（单边间隙 0.15）')
+    return res
 
 def cover_inside(c):
     """后盖内侧两种版本都有的：定位柱、喇叭孔和挡块、右端挡块、电池挡块"""
@@ -524,17 +557,12 @@ def cover_inside(c):
         c = c.cut(cq.Workplane('XY').workplane(offset=Z_BATT1 - 0.1).center(sxc, dy).slot2D(sw, sh).extrude(Z_TOP - Z_BATT1 + 0.3))
     notes.append(f'喇叭孔：{g["n"]} 条 {sw} × {sh} 长圆孔（间距 {g["pitch"]}），出声面积约 '
                  f'{g["n"] * ((sw - sh) * sh + math.pi * (sh / 2) ** 2):.0f}mm²，平板上直接开、不做沉台')
-    g, th, L = 0.15, 0.5, 2.5
-    for xs, ys in ((0, 0), (1, 0), (0, 1), (1, 1)):
-        x = SPK[2] + g if xs else SPK[0] - g
-        y = SPK[3] + g if ys else SPK[1] - g
-        dx, dy = (-1 if xs else 1), (-1 if ys else 1)
-        xa, xb = sorted((x - dx * th, x + dx * L))
-        ya, yb = sorted((y - dy * th, y))
-        c = c.union(box(xa, ya, Z_BATT1 - STOP_H, xb, yb, Z_BATT1 + 0.01))
-        xa, xb = sorted((x - dx * th, x))
-        ya, yb = sorted((y - dy * th, y + dy * L))
-        c = c.union(box(xa, ya, Z_BATT1 - STOP_H, xb, yb, Z_BATT1 + 0.01))
+    # 喇叭闭合围堰：替代四角 L 挡块，一圈连续 0.8 厚 × 0.8 高围框把喇叭前脸封在出声孔上，减少前后声短路
+    g, th = 0.15, 0.8
+    ring = (box(SPK[0] - g - th, SPK[1] - g - th, Z_BATT1 - STOP_H, SPK[2] + g + th, SPK[3] + g + th, Z_BATT1 + 0.01)
+            .cut(box(SPK[0] - g, SPK[1] - g, Z_BATT1 - STOP_H - 0.1, SPK[2] + g, SPK[3] + g, Z_BATT1 + 0.1)))
+    c = c.union(ring)
+    notes.append(f'喇叭闭合围堰：内腔 {SPK[2] - SPK[0] + 2 * g:.1f} × {SPK[3] - SPK[1] + 2 * g:.1f}，壁厚 {th}、高 {STOP_H}（防前后声短路）')
     # 右端挡块：x 从 PCB 右边沿 + 0.15 到后盖边，z 从后盖内表面伸到 PCB 贴屏面以上 0.15；朝 PCB 那条底边倒角 0.4，合盖时不刮 PCB
     zb = RSTOP_Z or Z_PCB + 0.15
     xa, xb = PCB_W + RSTOP_GAP, IX1 - 0.1
