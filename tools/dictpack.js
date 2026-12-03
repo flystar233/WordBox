@@ -96,7 +96,7 @@ const arrays = [];
 books.forEach((b, i) => {
     const r = Buffer.alloc(REC);
     r.write(b.tag.slice(0, 7), 0, 'ascii');
-    r.write(b.name.slice(0, 11), 8, 'utf8');
+    r.write(b.name, 8, 24, 'utf8');
     r[32] = b.lang;
     r.writeUInt32LE(b.words.length, 36);
     r.copy(recs, i * REC);
@@ -109,6 +109,13 @@ books.forEach((b, i) => {
 // 简化：偏移按顺序算，固件端也一样算，不写进记录
 const booksBin = Buffer.concat([bh, recs, ...arrays]);
 fs.writeFileSync(path.join(out, 'books.bin'), booksBin);
+const chars = new Set();
+for (const { w, ph, cn } of entries) for (const ch of w + ph + cn) chars.add(ch);
+for (const { name } of books) for (const ch of name) chars.add(ch);
+fs.writeFileSync(path.join(out, 'dict.chars.txt'), [...chars].sort().join(''), 'utf8');
+const titleChars = new Set();
+for (const { w } of entries) for (const ch of w) titleChars.add(ch);
+fs.writeFileSync(path.join(out, 'headwords.chars.txt'), [...titleChars].sort().join(''), 'utf8');
 
 console.log(`词条 ${n} 个，${(dictBin.length / 1024 / 1024).toFixed(2)} MB`);
 console.log(`书 ${books.length} 本，目录 ${(booksBin.length / 1024).toFixed(0)} KB`);

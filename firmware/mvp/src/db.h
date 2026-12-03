@@ -7,6 +7,9 @@ bool db_open();                 // 词典 + 书目录 + 例句分区（缺例句
 int db_count();                 // 当前这本书的词数
 bool db_get(int i, const char **w, const char **ph, const char **cn);
 uint32_t db_crc();
+unsigned dict_count();
+uint32_t dict_index(int i);
+int book_read_words(int start, uint32_t *out, int count);
 
 // 书
 int books_count();

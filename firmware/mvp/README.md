@@ -1,55 +1,72 @@
-# 单词机 MVP 固件（CET4 + af_heart）
+# 单词机 MVP 固件
 
-能装进口袋当单词机用的第一版：翻词、发音、深睡。菜单、统计、多书切换留给下一版。
+支持英日词书、双语例句、单词读音和自动深睡。
 
 ## 怎么用
 
-| 键 | 单词页短按 | 例句页短按 | 设置页短按 | 长按 |
-|---|---|---|---|---|
-| 上 | 上一个词 | 上一屏 | 切换自动读音 | 在单词页或例句页朗读 |
-| 下 | 下一个词 | 下一屏 | 切换自动读音 | 在单词页或例句页朗读 |
-| 菜单 | 看例句 | 返回单词 | 返回单词 | 进入设置；在设置页长按也可退出 |
+| 键 | 学习卡（未揭晓） | 学习卡（已揭晓） | 详解页短按 | 设置页短按 | 长按 |
+|---|---|---|---|---|---|
+| 上 | 无操作 | 记得 | 上一页 | 切换单词读音 | 打开词书列表 |
+| 下 | 已熟跳过 | 忘了（回队尾） | 下一页 | 切换音量 | 学习页/详解页重听读音 |
+| 中键 | 揭晓释义 | 查看详解 | 返回学习卡 | 返回学习卡 | 进入/退出设置 |
 
-例句页按义项显示释义、英文例句和中文译文。长内容分屏显示。自动读音默认开启，冷启动和翻词时朗读。唤醒、异常重启和关闭子页面时保持安静。设置保存在设备上。
+单词读音默认关闭，长按中键进入设置，短按上键开启。开启后，冷启动、切到新词卡和长按下键可以朗读；唤醒、异常重启和关闭子页面时不发音。读音和音量设置保存在 NVS 中。
 
-- 松开所有按键后，60 秒内没有按键操作就自动深睡。唤醒后回到原词。
-- 短按上键或菜单键可唤醒。松开唤醒键时不翻词、不发音。按住下键上电会进入下载模式。
-- 深睡时 USB 断电，**烧固件前先按一下键唤醒**
+- 连续 10 分钟没有按键操作自动进入深睡（无手动开关），入睡前锁存屏幕断电与功放关断引脚。
+- 短按上键或中键可唤醒。松开唤醒键时不误触发翻词或发音。按住下键上电会进入下载模式。
+- 深睡时 USB 断电，**烧固件前先按一下键唤醒**。
+
+## 学习模式
+
+固件仅保留学习模式。首次开机时，设备先读取学习记录；没有记录就提示选词书。短按上、下键选择，按中键确认后直接开始第一轮学习。以后开机或唤醒直接回到当前词书的学习进度。
+
+学习卡先在屏幕中央大字显示词头。短按中键查看释义，再按上键标记“记得”，或按下键标记“忘了”。未看释义时，短按下键可跳过熟词。答案页按中键查看详解。
+
+每轮最多 10 词（最多加入 5 个新词）：优先排入待重练（状态 `2`）和上轮错词的巩固词（状态 `3`），再从靠前的未学词中打散抽取。本轮点过“忘了”的词放回队尾，本轮重练答对后记为巩固状态 `3`，下一轮会再次抽查，首次即答对才毕业为已掌握（状态 `1`）。全书掌握后，自动从已掌握词中随机抽取 10 词巩固。
+
+评分按全局词号保存在独立的 128 KiB 双银行学习分区（`WCS2` 格式，位于 `0xFE0000`），同一个词在不同词书中共享记录。长按上键随时切换词书；词典/词书/读音索引均按需从 Flash 读取以节省 RAM。
 
 ## 编译和烧录
 
-从仓库根目录生成例句包和字库，再编译、烧录。准备 [Inter 可变字体](https://github.com/google/fonts/tree/main/ofl/inter)和 [Fusion Pixel 12 px 比例宽简体中文 BDF](https://github.com/TakWolf/fusion-pixel-font/releases)。把命令中的路径换成本机路径。生成字库需要 Pillow。缺字时使用 Noto Sans SC，可用 `--noto` 指定字体路径。
+准备好本地词书 JSON：英语词书放在 `data/books/`，日语词书放在 `data/books_ja/`。每个目录都需要 `books.json` 和 `dict.json`。这些数据不随代码检出。如果没有本地副本，可以从历史提交 `26a02b9^` 恢复到单独目录，再复制缺失的文件。
+
+在仓库根目录打包词库，再生成字库。字库生成需要 Pillow，默认使用 Windows 自带的微软雅黑和 Segoe UI，可通过 `--inter` 指定 Inter 可变字体用于英文词头。生成文件写入 `.pio/local`，无需从历史提交复制头文件。
 
 ```powershell
+node tools/dictpack.js
 node tools/examplepack.js
-python3 tools/fontpack.py --examples --inter "C:\Fonts\Inter.ttf" --fusion-bdf "C:\Fonts\fusion-pixel-12px-proportional-zh_hans.bdf"
+python3 tools/fontpack.py --mvp --chars firmware/mvp/.pio/local/dict.chars.txt
 cd firmware/mvp
 pio run -e mvp
-.\flash.ps1 -Port COM10
 ```
 
-固件只有一个构建版本。烧录脚本会同时写入词库、读音包和例句包。例句包与生成的字库保存在本地构建目录。现有词库和读音包不用重做。
+详解按内容分页。英语义项先显示柯林斯英文释义，例句和译文另起一页。日语词条显示例句和译文。长内容可续页，下一义项另起一页。详解不显示中文释义；学习卡揭晓时仍显示。固件按全局词号查询，只解压当前词所在的块。`--fusion-bdf` 可指定 Fusion Pixel 正文字体。
+
+整机烧录前，先用 `node tools/audiodir.js` 生成读音分区镜像（默认打包 `-20%` 语速的牛津3000 与 N5–N2）。然后在 `firmware/mvp` 运行 `./flash.ps1 -Port COM8`，端口号以设备实际连接为准。从旧分区表升级时必须整机烧录，确保 `books`、`audio`、`examples` 与新分区表对齐。
 
 | 地址 | 内容 |
 |---|---|
 | 0x0 | 引导程序 |
 | 0x8000 | 分区表 |
-| 0x10000 | 固件 |
-| 0x210000 | 词库 `data/db/cet4.bin` |
-| 0x290000 | 读音包 `data/audio/pack/cet4_af_heart.bin` |
-| 0x6A0000 | 例句包 `.pio/local/cet4.examples.bin` |
+| 0x10000 | 固件（2 MiB） |
+| 0x210000 | 全局词库 `.pio/local/dict.bin`（1.5 MiB） |
+| 0x390000 | 词书目录 `.pio/local/books.bin`（256 KiB） |
+| 0x3D0000 | 读音包 `.pio/local/audio.bin`（8.75 MiB） |
+| 0xC90000 | 英日详解 `.pio/local/examples.bin`（3.125 MiB） |
+| 0xFB0000 | 诊断记录（128 KiB） |
+| 0xFD0000 | 崩溃转储（64 KiB） |
+| 0xFE0000 | 学习记录（128 KiB，双银行） |
 
 ## 数据从哪来
 
 | 文件 | 工具 | 说明 |
 |---|---|---|
-| `data/db/cet4.bin` | `node tools/dbpack.js cet4` | 词条二进制：头 20B + (n+1) 个 u32 索引 + 每条 `[len]词[len]音标[len]释义`；末尾 CRC 和读音包对账 |
-| `firmware/mvp/src/font12.h` | `python tools/fontpack.py` | 12px 中文（释义），微软雅黑 |
-| `firmware/mvp/src/font12l.h` | 同上 | 12px 音标（IPA），Segoe UI |
-| `firmware/mvp/src/font20.h` | 同上 | 20px 英文（单词），微软雅黑粗 |
-| `docs/screens/mvp-preview.png` | `python tools/preview_ui.py [序号]` | 用固件同一套字库渲染单词页，核对版式 |
+| 全局词库、词书目录、字符集 | `node tools/dictpack.js` |
+| 英日例句包和例句字符集 | `node tools/examplepack.js` |
+| 正文、音标和词头字库 | `python3 tools/fontpack.py --mvp --chars firmware/mvp/.pio/local/dict.chars.txt` |
+| 读音分区 | `node tools/audiodir.js` |
 
-词库或读音变了要重跑 `dbpack.js`；字符集变了要重跑 `fontpack.py`（`data/db/cet4.chars.txt` 是 dbpack 顺带导出的）。
+词书或例句有新增字符时，重新打包并生成字库。
 
 ## 音频
 
@@ -65,10 +82,10 @@ pio run -e mvp
 
 ```powershell
 $esp = "$env:USERPROFILE\.platformio\packages\tool-esptoolpy\esptool.py"
-& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" $esp --port COM10 --before usb_reset --after no_reset read_flash 0x670000 0x1000 progress.bin
+& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" $esp --port COM8 --before usb_reset --after no_reset read_flash 0xFB0000 0x1000 progress.bin
 ```
 
-每条记录长 32 字节，包含 8 个小端 `uint32_t` 字段：`WCD2` 标记、记录类型、复位原因、阶段、从 0 开始的词序号、按键编号、参数 A 和参数 B。类型 `1` 是启动记录，A 是上次运行完成的播放次数，B 的位 0 为 `1` 时表示上次阶段有效，位 1～7 是唤醒原因，位 8～31 是唤醒引脚掩码（位 0 对应上键，位 1 对应菜单键）。类型 `2` 是音频扫描结果：A 是扫描词数，B 的高 16 位是坏词数，低 16 位是坏帧数。类型 `3` 是音频自检结果，A 和 B 分别表示两次播放是否完成（`1` 表示完成）。词序号 `0xFFFFFFFF` 表示没有对应词。按键编号 `60` 是上键，`61` 是菜单键，`62` 是下键。
+每条记录长 32 字节，包含 8 个小端 `uint32_t` 字段：`WCD2` 标记、记录类型、复位原因、阶段、从 0 开始的词序号、按键编号、参数 A 和参数 B。类型 `1` 是启动记录，A 是上次运行完成的播放次数，B 的位 0 为 `1` 时表示上次阶段有效，位 1～7 是唤醒原因，位 8～31 是唤醒引脚掩码（位 0 对应上键，位 1 对应中键）。类型 `2` 是音频扫描结果：A 是扫描词数，B 的高 16 位是坏词数，低 16 位是坏帧数。类型 `3` 是音频自检结果，A 和 B 分别表示两次播放是否完成（`1` 表示完成）。词序号 `0xFFFFFFFF` 表示没有对应词。按键编号 `60` 是上键，`61` 是中键，`62` 是下键。
 
 播放阶段：`1` 开始读包和解码，`2` 解码结束，`3` 即将开启功放，`4` 开始输出音频，`5` 播完并关闭功放，`6` 没有可播放的音频。阶段 `7` 表示固件准备进入深睡。阶段 `8` 表示播放定时器出错或超时。阶段 `47` 表示唤醒配置失败，固件保持清醒。复位原因使用 ESP-IDF 的 `esp_reset_reason_t`，例如 `4` 是异常崩溃，`8` 是深睡唤醒，`9` 是欠压。
 
@@ -77,4 +94,4 @@ $esp = "$env:USERPROFILE\.platformio\packages\tool-esptoolpy\esptool.py"
 - loopTask 栈必须是 32 KB（`-DARDUINO_LOOP_STACK_SIZE=32768`），opus 解码一帧就要十几 KB，默认 8 KB 会栈溢出
 - 固件**不开 USB 串口**（`ARDUINO_USB_CDC_ON_BOOT=0`）：Arduino 的 HWCDC SOF tick 钩子在 flash 写入时会崩，正式版不需要串口日志；调试版加 `-DWC_DEBUG` 并**避开 NVS 写**
 - 释义最多显示 3 行，超出的截断
-- 只支持一本书（CET4）、一种音色（af_heart）
+- 没有原文和译文的词条显示“无例句”。没有对应读音包的词书保持静音。

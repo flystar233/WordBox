@@ -21,6 +21,8 @@ OUT = os.path.join(ROOT, 'firmware', 'mvp', 'src')
 FONT_CJK = r'C:\Windows\Fonts\msyh.ttc'      # 微软雅黑（常规）
 FONT_LAT = r'C:\Windows\Fonts\msyhbd.ttc'    # 微软雅黑 粗（英文单词用）
 FONT_LATIN_IPA = r'C:\Windows\Fonts\segoeui.ttf'   # Segoe UI，IPA 覆盖好
+MVP_OUT = os.path.join(ROOT, 'firmware', 'mvp', '.pio', 'local')
+UI_CHARS = '词书设置单自动读音开关音量深睡分钟无操作当前上下选择菜单确认长按返回无法打开不可用例句释义译文未安装包学习先回想词义揭晓记得忘了保存失败请重试本轮开始没有新词或浏览一已熟跳过详解中键'
 
 
 def glyph(font, ch):
@@ -88,34 +90,51 @@ def bdf_glyphs(path, chars):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--chars', default=os.path.join(ROOT, 'data', 'db', 'cet4.chars.txt'))
-    ap.add_argument('--examples', action='store_true', help='生成本地例句字库，不改已提交的字库')
-    ap.add_argument('--inter', help='Inter 可变字体 TTF')
-    ap.add_argument('--fusion-bdf', help='Fusion Pixel 12 px 简体中文比例宽 BDF')
-    ap.add_argument('--noto', default=r'C:\Windows\Fonts\NotoSansSC-VF.ttf', help='缺字时使用的 Noto Sans SC 可变字体')
+    ap.add_argument('--mvp', '--examples', dest='mvp', action='store_true', help='生成 MVP 所需的全部本地字库')
+    ap.add_argument('--inter', help='可选：Inter 可变字体 TTF，用于英文词头和预览标题')
+    ap.add_argument('--fusion-bdf', help='可选：Fusion Pixel 12 px 简体中文比例宽 BDF')
+    ap.add_argument('--noto', default=FONT_CJK, help='正文与词头的中日文字体，默认微软雅黑')
+    ap.add_argument('--ipa-font', default=FONT_LATIN_IPA, help='音标字体，默认 Segoe UI')
+    ap.add_argument('--output', default=MVP_OUT, help='MVP 字库输出目录')
     a = ap.parse_args()
-    if a.examples:
-        if not a.inter or not a.fusion_bdf:
-            ap.error('--examples 需要 --inter 和 --fusion-bdf')
-        out = os.path.join(ROOT, 'firmware', 'mvp', '.pio', 'local')
-        with open(os.path.join(out, 'examples.chars.txt'), encoding='utf-8') as f:
-            chars = set(f.read())
+    if a.mvp:
+        out = a.output
+        os.makedirs(out, exist_ok=True)
+        chars = set(UI_CHARS)
         with open(a.chars, encoding='utf-8') as f:
             chars.update(f.read())
+        example_chars = os.path.join(MVP_OUT, 'examples.chars.txt')
+        if os.path.isfile(example_chars):
+            with open(example_chars, encoding='utf-8') as f:
+                chars.update(f.read())
         ascii_chars = {chr(c) for c in range(0x21, 0x7f)}
-        chars = {c for c in chars | ascii_chars if ' ' < c <= '\uffff'}
-        body = bdf_glyphs(a.fusion_bdf, chars)
+        chars = {c for c in chars | ascii_chars if 0x20 < ord(c) <= 0xFFFF}
+        body = bdf_glyphs(a.fusion_bdf, chars) if a.fusion_bdf else {}
         fallback = ImageFont.truetype(a.noto, 12)
-        fallback.set_variation_by_axes([400])
-        latin = ImageFont.truetype(a.inter, 12)
-        latin.set_variation_by_axes([12, 400])
         for c in chars - body.keys():
-            g = glyph(latin if c in ascii_chars else fallback, c)
-            if g:
+            if g := glyph(fallback, c):
                 body[c] = g
-        head = ImageFont.truetype(a.inter, 24)
-        head.set_variation_by_axes([24, 700])
-        emit('font_examples.h', list(body.values()), 12, 'Fusion Pixel BDF', out)
-        emit('font_inter24.h', [g for c in ascii_chars if (g := glyph(head, c))], 24, 'Inter Bold', out)
+        emit('font_examples.h', list(body.values()), 12, '正文和界面', out)
+
+        # 日文读音也使用音标行。中日文字用正文字体，拉丁字母和 IPA 用 Segoe UI。
+        ipa = ImageFont.truetype(a.ipa_font, 12)
+        ipa_chars = chars | {chr(c) for c in range(0x250, 0x300)}
+        emit('font12l.h', [g for c in ipa_chars if (g := glyph(ipa if ord(c) < 0x300 else fallback, c))], 12, '音标和读音', out)
+        with open(os.path.join(MVP_OUT, 'headwords.chars.txt'), encoding='utf-8') as f:
+            headwords = {c for c in f.read() if 0x20 < ord(c) <= 0xFFFF}
+        headwords |= ascii_chars
+        for size in (20, 26, 32, 40):
+            title = ImageFont.truetype(a.noto, size)
+            latin = title
+            if a.inter:
+                latin = ImageFont.truetype(a.inter, size)
+                latin.set_variation_by_name('SemiBold')
+            title_glyphs = [g for c in headwords if (g := glyph(latin if c in ascii_chars else title, c))]
+            emit(f'font{size}.h', title_glyphs, size, '词头（Inter SemiBold 与中日文字体）' if a.inter else '词头', out)
+        if a.inter:
+            head = ImageFont.truetype(a.inter, 24)
+            head.set_variation_by_axes([24, 700])
+            emit('font_inter24.h', [g for c in ascii_chars if (g := glyph(head, c))], 24, 'Inter Bold', out)
         return
     chars = set(chr(c) for c in range(0x20, 0x7F))
     if os.path.exists(a.chars):

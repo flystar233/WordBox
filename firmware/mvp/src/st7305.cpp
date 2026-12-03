@@ -20,6 +20,9 @@ static uint8_t fb[kBufSize];
 static bool s_on = false;
 static bool s_spi = false;
 static bool s_invert = false;
+static bool s_lpm = false;
+static uint32_t s_flush_ms = 0;
+static constexpr uint32_t kLpmDelayMs = 150;
 static uint8_t s_mode = 0;
 
 static void signals_low() {
@@ -127,6 +130,8 @@ bool st7305_on() {
     s_spi = true;
     init_panel();
     s_on = true;
+    s_lpm = false;
+    s_flush_ms = millis();
     st7305_clear(false);
     st7305_flush();
     return true;
@@ -134,6 +139,10 @@ bool st7305_on() {
 
 void st7305_off() {
     if (s_on && s_spi) {
+        if (s_lpm) {
+            cmd(0x38);
+            s_lpm = false;
+        }
         cmd(0x28);
         delay(5);
         cmd(0x10);
@@ -147,6 +156,7 @@ void st7305_off() {
     pinMode(PIN_LCD_PWR, OUTPUT);
     digitalWrite(PIN_LCD_PWR, HIGH);
     s_on = false;
+    s_lpm = false;
 }
 
 void st7305_set_spi_mode(uint8_t mode) {
@@ -215,9 +225,22 @@ void st7305_text(int x, int y, const char *s, int scale, bool black) {
 
 void st7305_flush() {
     if (!s_on) return;
+    if (s_lpm) {
+        cmd(0x38);  // 切回 HPM 高速刷新
+        s_lpm = false;
+    }
     static const uint8_t col[] = {0x19, 0x23};
     static const uint8_t row[] = {0x00, 0x7C};
     wr(0x2A, col, 2);
     wr(0x2B, row, 2);
     wr(0x2C, fb, sizeof fb);
+    s_flush_ms = millis();
+}
+
+void st7305_tick() {
+    if (!s_on || s_lpm) return;
+    if (millis() - s_flush_ms >= kLpmDelayMs) {
+        cmd(0x39);  // 静止后切入 LPM 低频保持，减轻强光近看抖动并降低功耗
+        s_lpm = true;
+    }
 }

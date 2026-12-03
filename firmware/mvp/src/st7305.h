@@ -24,3 +24,4 @@ bool st7305_get(int x, int y);
 const uint8_t *st7305_fb(int *len);   // 帧缓存（调试用）
 void st7305_text(int x, int y, const char *s, int scale, bool black);
 void st7305_flush();
+void st7305_tick();                   // 刷屏静止后自动切 LPM，降低强光近看抖动与静态功耗

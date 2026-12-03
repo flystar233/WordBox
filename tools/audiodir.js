@@ -14,11 +14,11 @@ fs.mkdirSync(out, { recursive: true });
 
 const names = process.argv.slice(2);
 if (!names.length) {
-    // 默认按计划：牛津3000 + 日语 N2
-    names.push('ox3000_af_heart', 'n2_vv11', 'n5_vv11', 'n4_vv11', 'n3_vv11');
+    // 默认：牛津3000 (Ava -20%) + 日语 N5-N2 (Nanami -20%)
+    names.push('ox3000_ava_slow20', 'n5_nanami_slow20', 'n4_nanami_slow20', 'n3_nanami_slow20', 'n2_nanami_slow20');
 }
 
-const PART = 0x800000;   // 8 MB（和 partitions.csv 的 audio 一致）
+const PART = 0x8C0000;   // 8.75 MiB（和 partitions.csv 的 audio 一致）
 const HEAD = 16;   // 只有 16 字节头，记录单独拼（之前把记录区长度也算进 head 里，导致记录错位）
 const packs = names.map(nm => {
     const p = path.join(root, 'data', 'audio', 'pack', nm + '.bin');

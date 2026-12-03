@@ -3,8 +3,8 @@
 # 数据文件由 tools 生成（进 .pio/local，不进 git）：
 #   node tools/dictpack.js          → dict.bin + books.bin
 #   node tools/audiodir.js          → audio.bin（默认 牛津3000 + N2）
-#   node tools/examplepack.js       → cet4.examples.bin
-#   python tools/fontpack.py --examples ...（本机没有 Inter/Fusion 时用兜底脚本）
+#   node tools/examplepack.js       → examples.bin
+#   python tools/fontpack.py --mvp --chars firmware/mvp/.pio/local/dict.chars.txt
 # 深睡时 USB 断电，先按一下板上的键唤醒再烧。
 param([string]$Port = 'COM10', [int]$Baud = 460800)
 
@@ -21,13 +21,17 @@ $images = @(
   '0x8000',   "$build\partitions.bin",
   '0x10000',  "$build\firmware.bin",
   '0x210000', "$local\dict.bin",
-  '0x410000', "$local\books.bin",
-  '0x450000', "$local\audio.bin",
-  '0xC50000', "$local\cet4.examples.bin"
+  '0x390000', "$local\books.bin",
+  '0x3D0000', "$local\audio.bin",
+  '0xC90000', "$local\examples.bin"
 )
 for ($i = 1; $i -lt $images.Count; $i += 2) {
     if (-not (Test-Path $images[$i] -PathType Leaf)) { throw "缺文件: $($images[$i])" }
 }
+if ((Get-Item -LiteralPath "$local\dict.bin").Length -gt 0x180000) { throw 'dict.bin exceeds the 1.5 MiB partition' }
+if ((Get-Item -LiteralPath "$local\books.bin").Length -gt 0x040000) { throw 'books.bin exceeds the 256 KiB partition' }
+if ((Get-Item -LiteralPath "$local\audio.bin").Length -gt 0x8C0000) { throw 'audio.bin exceeds the 8.75 MiB partition' }
+if ((Get-Item -LiteralPath "$local\examples.bin").Length -gt 0x320000) { throw 'examples.bin exceeds the 3.125 MiB partition' }
 
 & $py $esp --port $Port --baud $Baud --before usb_reset --after no_reset write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB @images
 if ($LASTEXITCODE -ne 0) { throw '烧录失败' }
