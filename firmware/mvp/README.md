@@ -57,14 +57,16 @@ pio run -e mvp
 |---|---|---|
 | `0x000000` | 16 KiB | 引导程序 |
 | `0x008000` | 4 KiB | 分区表 |
-| `0x010000` | 2 MiB | 固件（含内嵌点阵字库） |
-| `0x210000` | 1.5 MiB | 全局词库 `.pio/local/dict.bin` |
-| `0x390000` | 256 KiB | 词书目录 `.pio/local/books.bin` |
-| `0x3D0000` | 8.75 MiB | 读音包 `.pio/local/audio.bin` |
+| `0x010000` | 3 MiB | 固件（含内嵌点阵字库、Wi-Fi 与 TLS） |
+| `0x310000` | 1.5 MiB | 全局词库 `.pio/local/dict.bin` |
+| `0x490000` | 256 KiB | 词书目录 `.pio/local/books.bin` |
+| `0x4D0000` | 7.75 MiB | 读音包 `.pio/local/audio.bin`（可被联网下载覆盖） |
 | `0xC90000` | 3.125 MiB | 英日详解 `.pio/local/examples.bin` |
 | `0xFB0000` | 128 KiB | 启动诊断日志（`progress`） |
 | `0xFD0000` | 64 KiB | 崩溃转储（`coredump`） |
 | `0xFE0000` | 128 KiB | 双银行学习记录（`study`） |
+
+升级到带 Wi-Fi 的版本时，`app0` 扩到 3 MiB，`dict`、`books`、`audio` 三个分区整体后移。首次升级必须同时烧录分区表与这三个镜像，其余分区地址未变。
 
 ## 启动诊断日志
 
