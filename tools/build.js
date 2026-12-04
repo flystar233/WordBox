@@ -169,8 +169,9 @@ function bomRefs(md) {
   });
   return refs;
 }
-// 三边对表：原理图、布局图、BOM 的位号一一对应
-const md = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replace(/\r/g, '');
+// 三边对表：原理图、布局图、BOM 的位号一一对应（拆分硬件文档后优先读 docs/hardware.md）
+const hwDoc = path.join(root, 'docs', 'hardware.md');
+const md = fs.readFileSync(fs.existsSync(hwDoc) ? hwDoc : path.join(root, 'README.md'), 'utf8').replace(/\r/g, '');
 const bom = bomRefs(md), layRefs = lay.P.map(q => q[0]), schRefs = Object.keys(sch.parts);
 const chk = sch.check(bom);
 const diff = (a, b) => a.filter(r => !b.includes(r));
