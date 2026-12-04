@@ -17,7 +17,9 @@ int books_count();
 const char *book_tag(int i);
 const char *book_name(int i);
 int book_words(int i);
+uint8_t book_lang(int i);
 bool book_has_audio(int i);
+void db_refresh_audio();
 bool book_select(int i);
 int book_current();
 

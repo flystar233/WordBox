@@ -37,6 +37,25 @@ static uint32_t rd32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+static void scan_audio_catalog() {
+    for (int i = 0; i < g_nbooks; ++i) g_bk[i].has_audio = false;
+    if (!g_audio) return;
+    uint8_t h[16];
+    if (esp_partition_read(g_audio, 0, h, 16) != ESP_OK || memcmp(h, "WCAD", 4) != 0) return;
+    const int na = h[5];
+    if (16u + 24u * (uint32_t)na > g_audio->size) return;
+    for (int k = 0; k < na; ++k) {
+        uint8_t r[24];
+        if (esp_partition_read(g_audio, 16 + 24 * k, r, 24) != ESP_OK) break;
+        char t[8] = {0};
+        memcpy(t, r, 7);
+        const uint32_t wcnt = rd32(r + 16);
+        for (int i = 0; i < g_nbooks; ++i) {
+            if (strcmp(g_bk[i].tag, t) == 0 && g_bk[i].count == wcnt) g_bk[i].has_audio = true;
+        }
+    }
+}
+
 bool db_open() {
     g_dict = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x40, "dict");
     g_books = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x41, "books");
@@ -78,25 +97,7 @@ bool db_open() {
         arr += 4 * g_bk[i].count;
     }
     g_nbooks = nbooks;
-    // 扫描读音区目录，标记哪些词书自带读音包（供选书界面显示）。
-    if (g_audio) {
-        uint8_t h[16];
-        if (esp_partition_read(g_audio, 0, h, 16) == ESP_OK && memcmp(h, "WCAD", 4) == 0) {
-            const int na = h[5];
-            if (16u + 24u * (uint32_t)na <= g_audio->size) {
-                for (int k = 0; k < na; ++k) {
-                    uint8_t r[24];
-                    if (esp_partition_read(g_audio, 16 + 24 * k, r, 24) != ESP_OK) break;
-                    char t[8] = {0};
-                    memcpy(t, r, 7);
-                    const uint32_t wcnt = rd32(r + 16);
-                    for (int i = 0; i < g_nbooks; ++i) {
-                        if (strcmp(g_bk[i].tag, t) == 0 && g_bk[i].count == wcnt) g_bk[i].has_audio = true;
-                    }
-                }
-            }
-        }
-    }
+    scan_audio_catalog();
     return book_select(0);
 }
 
@@ -104,6 +105,7 @@ int books_count() { return g_nbooks; }
 const char *book_tag(int i) { return (i >= 0 && i < g_nbooks) ? g_bk[i].tag : ""; }
 const char *book_name(int i) { return (i >= 0 && i < g_nbooks) ? g_bk[i].name : ""; }
 int book_words(int i) { return (i >= 0 && i < g_nbooks) ? (int)g_bk[i].count : 0; }
+uint8_t book_lang(int i) { return (i >= 0 && i < g_nbooks) ? g_bk[i].lang : 0; }
 bool book_has_audio(int i) { return (i >= 0 && i < g_nbooks) ? g_bk[i].has_audio : false; }
 int book_current() { return g_cur >= 0 ? g_cur : 0; }
 
@@ -161,6 +163,13 @@ bool book_select(int i) {
     g_cur = i;
     open_pack_for(book.tag, book.count);
     return true;
+}
+
+void db_refresh_audio() {
+    scan_audio_catalog();
+    if (g_cur >= 0 && g_cur < g_nbooks) {
+        open_pack_for(g_bk[g_cur].tag, g_bk[g_cur].count);
+    }
 }
 
 int db_count() { return (g_cur >= 0 && g_cur < g_nbooks) ? (int)g_bk[g_cur].count : 0; }

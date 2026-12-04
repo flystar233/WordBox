@@ -12,6 +12,7 @@
 #include "db.h"
 #include "study.h"
 #include "audio.h"
+#include "net.h"
 #include "diag.h"
 #include "st7305.h"
 #include "font12l.h"
@@ -91,10 +92,14 @@ static void text_draw(int x, int ybase, const char *s, const G *g, int n, const 
 
 // ---------- 词库与学习状态 ----------
 static Preferences g_prefs;
-enum class Page { Study, Examples, Settings, Books };
+enum class Page { Study, Examples, Settings, Books, AudioPrompt };
 static Page g_page = Page::Study;
 static bool g_study_ready = false, g_revealed = false, g_study_error = false;
 static bool g_first_book = false;
+static char g_net_error[64] = "";
+static char g_wifi_ssid[33] = "";
+static bool g_wifi_configured = false;
+static uint32_t g_last_key_ms = 0;
 static constexpr uint32_t IDLE_SLEEP_MINUTES = 10;
 static constexpr uint32_t IDLE_SLEEP_MS = IDLE_SLEEP_MINUTES * 60000u;
 static bool g_autoplay = false;
@@ -104,6 +109,8 @@ static int g_book_cursor = 0;
 static int g_want_book = -1;
 static int g_book_mastered[24] = {};
 static constexpr uint32_t LONG_PRESS_MS = 500;
+static constexpr uint32_t KEY_DEBOUNCE_MS = 30;   // 引脚稳定多久才算一次有效电平
+static constexpr uint32_t KEY_MIN_PRESS_MS = 50;  // 短于此时长的脉冲视为干扰，直接丢弃
 static int g_vol_shift = 8;                  // 8 = 0dB（默认最大声）；9/10/11 = -6/-12/-18dB
 static constexpr int kCarrierPrescale = 5;   // 80MHz/5 = 16MHz 载波，噪声更低
 static bool g_examples_ready = false;
@@ -469,42 +476,81 @@ static void draw_books() {
     panel_right(view_w() - 8, baseline, position);
 }
 
+static void refresh_wifi_summary() {
+    net::Config cfg{};
+    g_wifi_configured = net::load_config(cfg);
+    snprintf(g_wifi_ssid, sizeof g_wifi_ssid, "%s", g_wifi_configured ? cfg.ssid : "");
+}
+
 static void draw_settings() {
     draw_body(14, "设置");
     draw_rule(20);
     // 第 1 行：单词读音 + 像素拨动开关
-    draw_icon_speaker(10, 29, true);
-    panel_text(23, 38, "单词读音");
+    draw_icon_speaker(10, 26, true);
+    panel_text(23, 35, "单词读音");
     if (!g_audio_ready) {
-        panel_right(view_w() - 10, 38, "不可用");
+        panel_right(view_w() - 10, 35, "不可用");
     } else {
-        draw_toggle_pill(view_w() - 10, 28, g_autoplay);
-        panel_right(view_w() - 39, 38, g_autoplay ? "开" : "关");
+        draw_toggle_pill(view_w() - 10, 25, g_autoplay);
+        panel_right(view_w() - 39, 35, g_autoplay ? "开" : "关");
     }
-    draw_rule(47);
+    draw_rule(41);
     // 第 2 行：音量 + 4 格阶梯柱
-    panel_text(10, 66, "音量");
+    panel_text(10, 56, "音量");
     if (!g_audio_ready) {
-        panel_right(view_w() - 10, 66, "--");
+        panel_right(view_w() - 10, 56, "--");
     } else {
         const int level = 12 - g_vol_shift;  // 8→4, 9→3, 10→2, 11→1
-        draw_vol_bars(view_w() - 10, 65, level);
+        draw_vol_bars(view_w() - 10, 55, level);
         char volume[16];
         snprintf(volume, sizeof volume, "%d dB", (8 - g_vol_shift) * 6);
-        panel_right(view_w() - 34, 66, volume);
+        panel_right(view_w() - 34, 56, volume);
     }
-    draw_rule(75);
-    // 第 3 行：深睡 + 弯月图标
-    draw_icon_moon(10, 84, true);
-    panel_text(23, 94, "深睡");
+    draw_rule(62);
+    // 第 3 行：Wi-Fi 配网状态
+    panel_text(10, 77, "Wi-Fi");
+    if (g_wifi_configured) {
+        char ssid_fit[36];
+        if (text_w(g_wifi_ssid, font_examples_glyphs, font_examples_count) <= 165) {
+            panel_right(view_w() - 10, 77, g_wifi_ssid);
+        } else {
+            truncate_label(g_wifi_ssid, 165, font_examples_glyphs, font_examples_count, ssid_fit, sizeof ssid_fit);
+            panel_right(view_w() - 10, 77, ssid_fit);
+        }
+    } else {
+        panel_right(view_w() - 10, 77, "未配置");
+    }
+    draw_rule(83);
+    // 第 4 行：深睡 + 弯月图标
+    draw_icon_moon(10, 88, true);
+    panel_text(23, 98, "深睡");
     char sleep_hint[32];
     snprintf(sleep_hint, sizeof sleep_hint, "%u 分钟无操作", static_cast<unsigned>(IDLE_SLEEP_MINUTES));
-    panel_right(view_w() - 10, 94, sleep_hint);
+    panel_right(view_w() - 10, 98, sleep_hint);
     const int baseline = view_h() - 4;
     draw_rule(baseline - 13);
-    int x = draw_key_hint(8, baseline, 'U', "读音") + 10;
-    draw_key_hint(x, baseline, 'D', "音量");
+    int x = draw_key_hint(8, baseline, 'U', "读音") + 8;
+    draw_key_hint(x, baseline, 'D', "音量/长按配网");
     draw_key_hint_right(view_w() - 8, baseline, 'M', "返回");
+}
+
+static void draw_audio_prompt() {
+    draw_body(14, book_name(book_current()));
+    draw_rule(20);
+    if (g_net_error[0]) {
+        panel_text(10, 46, g_net_error);
+        panel_text(10, 68, "按中键重试，或按下键直接学习");
+    } else if (!g_wifi_configured) {
+        panel_text(10, 46, "本书本地无读音");
+        panel_text(10, 68, "按中键开启手机热点完成 Wi-Fi 配网");
+    } else {
+        panel_text(10, 46, "本书本地无读音");
+        panel_text(10, 68, "联网下载并替换当前设备读音？");
+    }
+    const int baseline = view_h() - 4;
+    draw_rule(baseline - 13);
+    draw_key_hint(8, baseline, 'D', "跳过直接学");
+    draw_key_hint_right(view_w() - 8, baseline, 'M', g_wifi_configured ? "联网下载" : "先配网");
 }
 
 // ---------- 电量 ----------
@@ -722,6 +768,7 @@ static void draw_page() {
     if (g_page == Page::Books) draw_books();
     else if (g_page == Page::Examples) draw_examples(w);
     else if (g_page == Page::Settings) draw_settings();
+    else if (g_page == Page::AudioPrompt) draw_audio_prompt();
     else if (index < 0) {
         panel_text(8, 14, book_name(book_current()));
         draw_rule(20);
@@ -799,9 +846,124 @@ static void start_study_round() {
     g_revealed = false;
 }
 
+static bool g_cancel_armed = false;
+static uint32_t g_cancel_low_ms = 0;
+
+static void reset_cancel_watch() {
+    g_cancel_armed = digitalRead(PIN_KEY_MENU) == HIGH;
+    g_cancel_low_ms = 0;
+}
+
+static bool wifi_cancel_pressed() {
+    st7305_tick();
+    const bool high = digitalRead(PIN_KEY_MENU) == HIGH;
+    if (high) {
+        g_cancel_armed = true;
+        g_cancel_low_ms = 0;
+        return false;
+    }
+    if (!g_cancel_armed) return false;
+    if (!g_cancel_low_ms) g_cancel_low_ms = millis();
+    return millis() - g_cancel_low_ms >= 35u;
+}
+
+static void draw_net_screen(const char *title, const char *detail, uint32_t done, uint32_t total) {
+    st7305_clear(false);
+    draw_body(14, "Wi-Fi");
+    draw_rule(20);
+    panel_text(10, 44, title);
+    if (detail && *detail) panel_text(10, 62, detail);
+    if (total > 0) {
+        const int bx = 10, by = 74, bw = view_w() - 20, bh = 12;
+        draw_rrect_frame(bx, by, bw, bh, true);
+        int fill = static_cast<int>((static_cast<uint64_t>(bw - 4) * done) / total);
+        if (fill > bw - 4) fill = bw - 4;
+        if (fill > 0) draw_rrect_fill(bx + 2, by + 2, fill, bh - 4, true);
+        char stat[40];
+        const unsigned pct = static_cast<unsigned>((static_cast<uint64_t>(done) * 100u) / total);
+        snprintf(stat, sizeof stat, "%u / %u KB   %u%%",
+                 static_cast<unsigned>(done / 1024u), static_cast<unsigned>(total / 1024u), pct);
+        panel_text(10, 99, stat);
+    }
+    const int baseline = view_h() - 4;
+    draw_rule(baseline - 13);
+    draw_key_hint(8, baseline, 'M', "取消");
+    draw_battery();
+    st7305_flush();
+}
+
+static void init_keys();
+
+static bool run_wifi_portal() {
+    if (battery_mv() < 3550) {
+        snprintf(g_net_error, sizeof g_net_error, "电量偏低，请先充电");
+        return false;
+    }
+    audio_deinit();
+    g_audio_ready = false;
+    reset_cancel_watch();
+    const bool ok = net::run_portal(draw_net_screen, wifi_cancel_pressed);
+    refresh_wifi_summary();
+#ifndef WC_NO_AUDIO
+    g_audio_ready = audio_init();
+    if (g_audio_ready) audio_set(kCarrierPrescale, g_vol_shift);
+#endif
+    init_keys();
+    g_last_key_ms = millis();
+    return ok;
+}
+
+static bool run_audio_download() {
+    g_net_error[0] = '\0';
+    if (battery_mv() < 3550) {
+        snprintf(g_net_error, sizeof g_net_error, "电量偏低，请先充电");
+        return false;
+    }
+    const int cur = book_current();
+    audio_deinit();
+    g_audio_ready = false;
+    reset_cancel_watch();
+    const bool ok = net::download_audio(book_tag(cur), book_lang(cur), static_cast<uint32_t>(book_words(cur)),
+                                        draw_net_screen, wifi_cancel_pressed, g_net_error, sizeof g_net_error);
+    db_refresh_audio();
+#ifndef WC_NO_AUDIO
+    g_audio_ready = audio_init();
+    if (g_audio_ready) audio_set(kCarrierPrescale, g_vol_shift);
+#endif
+    init_keys();
+    g_last_key_ms = millis();
+    return ok;
+}
+
 static void handle_key(int pin, bool longp) {
     // 任意按键事件先立刻停播：既支持连刷打断语音，也确保写 Flash 前音频定时器已停。
     audio_mute();
+    if (g_page == Page::AudioPrompt) {
+        if (!longp && pin == PIN_KEY_DOWN) {
+            g_net_error[0] = '\0';
+            g_page = Page::Study;
+            draw_page();
+            return;
+        }
+        if (!longp && pin == PIN_KEY_MENU) {
+            g_net_error[0] = '\0';
+            refresh_wifi_summary();
+            if (!g_wifi_configured) {
+                if (!run_wifi_portal()) {
+                    draw_page();
+                    return;
+                }
+            }
+            if (run_audio_download()) {
+                g_page = Page::Study;
+                draw_page();
+                maybe_play_current();
+                return;
+            }
+            draw_page();
+        }
+        return;
+    }
     if (g_page == Page::Books) {
         if (pin == PIN_KEY_MENU) {
             if (g_first_book) {
@@ -816,6 +978,13 @@ static void handle_key(int pin, bool longp) {
                         if (g_book_cursor >= 0 && g_book_cursor < 24)
                             g_book_mastered[g_book_cursor] = count_book_mastered(g_book_cursor);
                         g_first_book = g_book_error = false;
+                        if (!book_has_audio(g_book_cursor)) {
+                            g_net_error[0] = '\0';
+                            refresh_wifi_summary();
+                            g_page = Page::AudioPrompt;
+                            draw_page();
+                            return;
+                        }
                         g_page = Page::Study;
                         draw_page();
                         maybe_play_current();
@@ -835,6 +1004,13 @@ static void handle_key(int pin, bool longp) {
                 if (!study_has_card()) start_study_round();
                 if (g_book_cursor >= 0 && g_book_cursor < 24)
                     g_book_mastered[g_book_cursor] = count_book_mastered(g_book_cursor);
+                if (!book_has_audio(g_book_cursor)) {
+                    g_net_error[0] = '\0';
+                    refresh_wifi_summary();
+                    g_page = Page::AudioPrompt;
+                    draw_page();
+                    return;
+                }
                 g_page = Page::Study;
                 draw_page();
                 maybe_play_current();
@@ -860,6 +1036,7 @@ static void handle_key(int pin, bool longp) {
         return;
     }
     if (pin == PIN_KEY_MENU && longp) {        // 长按中键：设置 / 从设置返回
+        if (g_page != Page::Settings) refresh_wifi_summary();
         g_page = g_page == Page::Settings ? Page::Study : Page::Settings;
         draw_page();
         return;
@@ -868,6 +1045,8 @@ static void handle_key(int pin, bool longp) {
         bool preview_vol = false;
         if (pin == PIN_KEY_MENU) {
             g_page = Page::Study;
+        } else if (pin == PIN_KEY_DOWN && longp) {
+            run_wifi_portal();
         } else if (!longp && g_audio_ready) {
             if (pin == PIN_KEY_UP) {
                 g_autoplay = !g_autoplay;
@@ -1255,14 +1434,14 @@ void loop() {
 #ifdef WC_DEBUG
     debug_cmd();
 #endif
-    static uint32_t last_key = millis();
+    if (!g_last_key_ms) g_last_key_ms = millis();
 
     audio_tick();
     const uint32_t now = millis();
     for (auto &k : g_keys) {
         bool raw = digitalRead(k.pin) == LOW;
         if (raw != k.raw) { k.raw = raw; k.t_change = now; }
-        if (now - k.t_change < 20) continue;   // 消抖 20ms
+        if (now - k.t_change < KEY_DEBOUNCE_MS) continue;   // 消抖
         bool d = k.raw;
         if (!d && !k.down) { k.suppress_release = false; k.long_fired = false; }
         if (d != k.down) {
@@ -1270,30 +1449,36 @@ void loop() {
             if (d) {
                 k.t0 = now;
                 k.long_fired = false;
-                last_key = now;
+                g_last_key_ms = now;
                 // 按下瞬间立即打断正在播的语音，保证连刷零卡顿。
                 if (!k.suppress_release && audio_busy()) audio_mute();
             } else {
-                last_key = now;
+                const uint32_t held = now - k.t0;
+                g_last_key_ms = now;
                 const bool skip = k.suppress_release || k.long_fired;
                 k.suppress_release = false;
                 k.long_fired = false;
                 if (skip) continue;
+                // 过短的脉冲（< KEY_MIN_PRESS_MS）视为按键抖动或引脚干扰，丢弃，
+                // 避免设备静置时因 GPIO 毛刺自行跳词或重读当前单词。
+                if (held < KEY_MIN_PRESS_MS) continue;
                 diag_key((uint8_t)(60 + (k.pin == PIN_KEY_UP ? 0 : k.pin == PIN_KEY_MENU ? 1 : 2)));
                 handle_key(k.pin, false);
             }
         } else if (d && !k.suppress_release && !k.long_fired && now - k.t0 >= LONG_PRESS_MS) {
             // 按满 500 ms 立即触发长按，不等松手。
             k.long_fired = true;
-            last_key = now;
+            g_last_key_ms = now;
             diag_key((uint8_t)(60 + (k.pin == PIN_KEY_UP ? 0 : k.pin == PIN_KEY_MENU ? 1 : 2)));
             handle_key(k.pin, true);
         }
     }
-    if (now - last_key >= IDLE_SLEEP_MS && !audio_busy()) {
+    // handle_key() 可能执行耗时的配网/下载并推进 g_last_key_ms，必须重新取当前时间再判空闲深睡。
+    const uint32_t now2 = millis();
+    if (now2 - g_last_key_ms >= IDLE_SLEEP_MS && !audio_busy()) {
         bool settled = true;
         for (const auto &k : g_keys) {
-            if (now - k.t_change < 20) settled = false;
+            if (now2 - k.t_change < 20) settled = false;
         }
         if (settled) deep_sleep_now();
     }

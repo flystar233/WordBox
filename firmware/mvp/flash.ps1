@@ -20,9 +20,9 @@ $images = @(
   '0x0',      "$build\bootloader.bin",
   '0x8000',   "$build\partitions.bin",
   '0x10000',  "$build\firmware.bin",
-  '0x210000', "$local\dict.bin",
-  '0x390000', "$local\books.bin",
-  '0x3D0000', "$local\audio.bin",
+  '0x310000', "$local\dict.bin",
+  '0x490000', "$local\books.bin",
+  '0x4D0000', "$local\audio.bin",
   '0xC90000', "$local\examples.bin"
 )
 for ($i = 1; $i -lt $images.Count; $i += 2) {
@@ -30,7 +30,7 @@ for ($i = 1; $i -lt $images.Count; $i += 2) {
 }
 if ((Get-Item -LiteralPath "$local\dict.bin").Length -gt 0x180000) { throw 'dict.bin exceeds the 1.5 MiB partition' }
 if ((Get-Item -LiteralPath "$local\books.bin").Length -gt 0x040000) { throw 'books.bin exceeds the 256 KiB partition' }
-if ((Get-Item -LiteralPath "$local\audio.bin").Length -gt 0x8C0000) { throw 'audio.bin exceeds the 8.75 MiB partition' }
+if ((Get-Item -LiteralPath "$local\audio.bin").Length -gt 0x7C0000) { throw 'audio.bin exceeds the 7.75 MiB partition' }
 if ((Get-Item -LiteralPath "$local\examples.bin").Length -gt 0x320000) { throw 'examples.bin exceeds the 3.125 MiB partition' }
 
 & $py $esp --port $Port --baud $Baud --before usb_reset --after no_reset write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB @images

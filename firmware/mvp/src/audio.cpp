@@ -16,10 +16,10 @@ constexpr auto CHANNEL = SIGMADELTA_CHANNEL_0;
 constexpr auto TIMER_GROUP = TIMER_GROUP_0;
 constexpr auto TIMER_INDEX = TIMER_0;
 constexpr int RATE = 16000;
-constexpr int OSR = 4;
-constexpr int OUTPUT_RATE = OSR * RATE;
+constexpr int OSR = 8;
+constexpr int OUTPUT_RATE = OSR * RATE;      // 128 kHz：把整形噪声推到 48-64 kHz，便于 22 nF RC 滤除
 constexpr int TIMER_CLOCK = 80000000;  // ESP32-C3 APB，MVP 固件没有动态调频
-constexpr int TIMER_DIVIDER = 2;
+constexpr int TIMER_DIVIDER = 5;             // 80 MHz / 5 / 128 kHz = 125（精确整除）
 constexpr int FRAME_SAMPLES = 960;           // 单包最大 60 ms @ 16 kHz（兼容 20/40/60 ms）
 constexpr int MAX_SAMPLES = RATE * 5 / 2;    // 最长 2.5 s 单词缓冲（80 KiB）
 static_assert(TIMER_CLOCK % (TIMER_DIVIDER * OUTPUT_RATE) == 0, "inexact audio timer rate");
@@ -31,9 +31,8 @@ bool s_ready = false;
 int s_shift = 9;               // 默认 -6dB；实际值由 main 从 NVS 读出来再 audio_set
 volatile int s_end = 0, s_pos = 0;
 volatile bool s_playing = false;
-int s_sub = 0;                 // 4x 线性插值子相位 0..3
-int s_err1 = 0, s_err2 = 0;    // 二阶误差反馈噪声整形历史误差
-uint32_t s_rng = 0x12345678u;  // 轻量 TPDF 抖动，打散静音区极限环空闲音
+int s_sub = 0;                 // 8x 线性插值子相位 0..7
+int s_error = 0;               // 一阶误差反馈噪声整形残差（无超声峰、静音零抖动）
 enum class PlayState : uint8_t { Idle, Warmup, Playing, Tail };
 PlayState s_state = PlayState::Idle;
 uint32_t s_state_ms = 0, s_timeout_ms = 0;
@@ -50,36 +49,24 @@ bool IRAM_ATTR output_sample(void *) {
     const int pos = s_pos;
     if (pos >= s_end) {
         write_duty(0);
-        s_err1 = s_err2 = 0;
+        s_error = 0;
         s_playing = false;
         return false;
     }
 
-    // 4x 线性插值：相比零阶保持，将 16 kHz 采样镜像压低约 20 dB。
+    // 8x 线性插值（128 kHz）+ 一阶误差反馈：
+    // 降低 16-32 kHz 超声噪声峰，避免在 NS4150B D 类功放中混频折回听觉底噪。
     const int sub = s_sub;
     const int s0 = s_pcm[pos];
     const int s1 = (pos + 1 < s_end) ? s_pcm[pos + 1] : 0;
-    const int sample = (s0 * (OSR - sub) + s1 * sub + (OSR >> 1)) >> 2;
+    const int sample = (s0 * (OSR - sub) + s1 * sub + (OSR >> 1)) >> 3;
 
-    // 二阶误差反馈噪声整形（NTF = (1 - z^-1)^2）+ 极微弱 TPDF 抖动：
-    // 将量化噪声进一步推向高频（RC 与人耳敏感区之外），同时抑制静音区空闲音。
     const int shift = s_shift;
     const int step = 1 << shift;
-    uint32_t r = s_rng;
-    r ^= r << 13;
-    r ^= r >> 17;
-    r ^= r << 5;
-    s_rng = r;
-    const int dither = (static_cast<int>(r & 3u) - static_cast<int>((r >> 2) & 3u)) << (shift - 4);
-    const int shaped = sample + (s_err1 << 1) - s_err2;
-    const int rounded = (shaped + dither + (step >> 1)) >> shift;
+    const int shaped = sample + s_error;
+    const int rounded = (shaped + (step >> 1)) >> shift;
     const int duty = rounded > 127 ? 127 : rounded < -128 ? -128 : rounded;
-    if (duty == rounded) {
-        s_err2 = s_err1;
-        s_err1 = shaped - duty * step;
-    } else {
-        s_err1 = s_err2 = 0;
-    }
+    s_error = (duty == rounded) ? (shaped - duty * step) : 0;
     write_duty(duty);
 
     if (sub + 1 >= OSR) {
@@ -178,6 +165,21 @@ bool audio_init() {
     return true;
 }
 
+void audio_deinit() {
+    audio_mute();
+    if (s_ready) {
+        timer_isr_callback_remove(TIMER_GROUP, TIMER_INDEX);
+        timer_deinit(TIMER_GROUP, TIMER_INDEX);
+        s_ready = false;
+    }
+    if (s_dec) {
+        opus_decoder_destroy(s_dec);
+        s_dec = nullptr;
+    }
+    free(s_pcm);
+    s_pcm = nullptr;
+}
+
 int audio_scan(int *words_bad, int *frames_bad) {
     int bad = 0, bad_frames = 0, words = 0;
     for (int i = 0; s_ready && i < db_count(); i++) {
@@ -238,7 +240,7 @@ bool audio_start(int idx) {
     s_pos = play_start;
     s_end = play_end;
     s_sub = 0;
-    s_err1 = s_err2 = 0;
+    s_error = 0;
     sigmadelta_set_duty(CHANNEL, 0);
     if (timer_set_counter_value(TIMER_GROUP, TIMER_INDEX, 0) != ESP_OK) {
         diag_stage(DIAG_OUTPUT_ERROR);
