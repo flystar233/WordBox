@@ -2,7 +2,7 @@
 
 卡片大小的便携背单词机，配备 2.13 寸黑白全反射屏、三颗侧按键和离线 Opus 读音。设备基于 ESP32-C3 与 16 MiB 外挂 Flash，内置 15 本英日词书、全量双语详解、学习进度持久化和 10 分钟自动深睡。
 
-![三按键版单词机外观](docs/enclosure/3key/overview.png)
+![三按键版单词机外观](docs/enclosure/3key/front.png)
 
 ## 主要规格
 

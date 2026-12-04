@@ -21,9 +21,9 @@ os.makedirs(OUT, exist_ok=True)
 W, H = 1800, 1100
 
 COL = {                      # 颜色（0～1）
-    'shell': (0.93, 0.92, 0.89), 'cover': (0.90, 0.89, 0.86), 'bezel': (0.10, 0.10, 0.11),
-    'sw': (0.72, 0.74, 0.76), 'lever': (0.95, 0.92, 0.84), 'usb': (0.62, 0.64, 0.66),
-    'acry': (0.97, 0.97, 0.96), 'glass': (0.74, 0.82, 0.90)}
+    'shell': (0.945, 0.935, 0.910), 'cover': (0.915, 0.905, 0.880), 'bezel': (0.12, 0.13, 0.14),
+    'sw': (0.72, 0.74, 0.76), 'lever': (0.95, 0.92, 0.84), 'usb': (0.66, 0.68, 0.70),
+    'acry': (0.985, 0.985, 0.980), 'glass': (0.86, 0.90, 0.94)}
 
 
 def acrylic_actors(z=0.0):
@@ -31,9 +31,9 @@ def acrylic_actors(z=0.0):
     print_, win = ec.acrylic(z)
     if print_ is None:
         return []
-    glass = actor(poly(win), COL['glass'], spec=1.0, power=90)
-    glass.GetProperty().SetOpacity(0.18)
-    return [actor(poly(print_), COL['acry'], spec=0.12, power=20, amb=0.34), glass]
+    glass = actor(poly(win), COL['glass'], spec=0.85, power=90)
+    glass.GetProperty().SetOpacity(0.08)
+    return [actor(poly(print_), COL['acry'], spec=0.14, power=24, amb=0.38), glass]
 
 
 def poly(shape):
@@ -82,10 +82,10 @@ def screen_texture():
 
 
 def screen_actor():
-    """显示区：一张贴图的平面，贴在屏前表面前 0.01"""
-    cx0 = -ec.sx + ec.DISP_EDGE
-    cx1 = cx0 + ec.DISP_W
-    cy0, cy1 = ec.PCB_H / 2 - ec.DISP_H / 2, ec.PCB_H / 2 + ec.DISP_H / 2
+    """显示区：贴图对齐亚克力透明窗内，避免窗框裁切顶栏与页脚"""
+    cx0 = -ec.sx + ec.DISP_EDGE + ec.WIN_GROW_L + 0.25
+    cx1 = -ec.sx + ec.DISP_EDGE + ec.DISP_W - 0.25
+    cy0, cy1 = ec.PCB_H / 2 - ec.DISP_H / 2 + 0.35, ec.PCB_H / 2 + ec.DISP_H / 2 - 0.35
     z = ec.Z_SCR - 0.01
     ps = vtk.vtkPlaneSource()
     ps.SetOrigin(cx1, cy0, z)        # 贴图左下角 = 拿在手里时显示区左下（按键边 y 大在上，x 大在左）
@@ -103,9 +103,9 @@ def screen_actor():
     a.SetMapper(m)
     a.SetTexture(t)
     p = a.GetProperty()
-    p.SetAmbient(0.22)
-    p.SetDiffuse(0.62)
-    p.SetSpecular(0.06)
+    p.SetAmbient(0.58)
+    p.SetDiffuse(0.42)
+    p.SetSpecular(0.04)
     rd.Update()
     os.remove(tex_path)
     return a
@@ -115,45 +115,47 @@ def scene():
     shell, cov = ec.front(), ec.cover()
     d = ec.dummies()
     acts = [actor(poly(shell), COL['shell']), actor(poly(cov), COL['cover']),
-            actor(poly(d['屏']), COL['bezel'], spec=0.5, power=60),
+            actor(poly(d['屏']), COL['bezel'], spec=0.4, power=50),
             actor(poly(d['USB0']), COL['usb'], spec=0.6, power=50), screen_actor(),
             actor(poly(d['PCB']), (0.13, 0.36, 0.22), spec=0.3),   # 开关扇形两边的空当、USB 口里看得到 PCB
             actor(poly(d['喇叭']), (0.16, 0.16, 0.17), spec=0.2)]   # 后盖出声孔里看到的是喇叭
     acts += acrylic_actors()                        # 面板最后加：透明窗要盖在屏贴图上
     if KEY3:
-        for b in ec.buttons():                     # 三按键版：三个按钮头（橙色，和外壳区分开）
-            acts.append(actor(poly(b), (0.95, 0.55, 0.2), spec=0.25, power=25))
+        for b in ec.buttons():                     # 三按键版：国际橙按键
+            acts.append(actor(poly(b), (0.94, 0.42, 0.16), spec=0.22, power=28))
     else:
         body, lever = ec.jog_switch()              # 底座（不锈钢盖）+ 拨柄（扇形塑料条和拨杆一体，本色尼龙）
         sh = ec.jog_shutter()                      # 滑动盖板（独立件，橙色）
         acts += [actor(poly(body), COL['sw'], spec=0.6, power=50), actor(poly(lever), COL['lever']),
-                 actor(poly(sh), (0.90, 0.55, 0.25), spec=0.25, power=25)]
+                 actor(poly(sh), (0.94, 0.42, 0.16), spec=0.22, power=28)]
     return acts
 
 
-def render(acts, name, focal, direction, dist, up, angle=26, size=(W, H), points=(), head=False, ssao=True):
-    """渲染一张存成 docs/enclosure/<SHOT>/<name>；points 是要标注的三维点，返回它们在图上的像素坐标（左上角为原点）"""
+def render(acts, name, focal, direction, dist, up, angle=26, size=(W, H), points=(), head=False, ssao=False):
+    """渲染一张存成 docs/enclosure/<SHOT>/<name>；关掉产生斜条纹的 SSAO，用柔白画室灯与 2x 超采样抗锯齿"""
     ren = vtk.vtkRenderer()
     for a in acts:
         ren.AddActor(a)
     ren.GradientBackgroundOn()
-    ren.SetBackground(0.86, 0.87, 0.89)
-    ren.SetBackground2(0.99, 0.99, 1.0)
+    ren.SetBackground(0.935, 0.945, 0.958)
+    ren.SetBackground2(0.992, 0.994, 0.998)
     kit = vtk.vtkLightKit()
-    kit.SetKeyLightIntensity(0.95)
+    kit.SetKeyLightIntensity(0.92)
+    kit.SetKeyToFillRatio(2.6)
+    kit.SetKeyToBackRatio(3.2)
     kit.AddLightsToRenderer(ren)
-    ren.SetTwoSidedLighting(True)      # 布尔运算出来的实体，VTK 重算法线后可能朝里，双面光照免受影响
-    if head:                           # 单独的零件图：补一盏头灯，正对镜头的面才白得起来
+    ren.SetTwoSidedLighting(True)
+    if head:
         hl = vtk.vtkLight()
         hl.SetLightTypeToHeadlight()
-        hl.SetIntensity(0.45)
+        hl.SetIntensity(0.35)
         ren.AddLight(hl)
     ren.SetUseFXAA(True)
     if ssao:
-        try:                              # 环境光遮蔽：缝、槽、挡肩根部有阴影，立体感好一些
+        try:
             ren.SetUseSSAO(True)
-            ren.SetSSAORadius(1.2)
-            ren.SetSSAOBias(0.02)
+            ren.SetSSAORadius(1.4)
+            ren.SetSSAOBias(0.18)
             ren.SetSSAOKernelSize(128)
         except AttributeError:
             pass
@@ -167,7 +169,7 @@ def render(acts, name, focal, direction, dist, up, angle=26, size=(W, H), points
     ren.ResetCameraClippingRange()
     win = vtk.vtkRenderWindow()
     win.SetOffScreenRendering(1)
-    win.SetSize(*size)
+    win.SetSize(size[0] * 2, size[1] * 2)
     win.SetMultiSamples(0)
     win.AddRenderer(ren)
     win.Render()
@@ -177,18 +179,21 @@ def render(acts, name, focal, direction, dist, up, angle=26, size=(W, H), points
         c.SetCoordinateSystemToWorld()
         c.SetValue(*p)
         dx, dy = c.GetComputedDoubleDisplayValue(ren)
-        pix.append((dx, size[1] - dy))
+        pix.append((dx / 2, size[1] - dy / 2))
     grab = vtk.vtkWindowToImageFilter()
     grab.SetInput(win)
     grab.SetInputBufferTypeToRGB()
     grab.ReadFrontBufferOff()
     grab.Update()
+    raw_path = os.path.join(OUT, '_raw_' + os.path.basename(name))
     wr = vtk.vtkPNGWriter()
-    path = os.path.join(OUT, name)
-    wr.SetFileName(path)
+    wr.SetFileName(raw_path)
     wr.SetInputConnection(grab.GetOutputPort())
     wr.Write()
     win.Finalize()
+    path = os.path.join(OUT, name)
+    Image.open(raw_path).resize(size, Image.LANCZOS).save(path, optimize=True)
+    os.remove(raw_path)
     print('输出', os.path.relpath(path, ROOT))
     return pix
 
@@ -240,8 +245,8 @@ def main():
     cx = (ec.X0 + ec.X1) / 2
     cy, cz = (ec.Y0 + ec.Y1) / 2, ec.Z_TOP / 2
     sw = ec.PART['SW5'] if KEY3 else ec.PART['SW1']     # 三按键版看中间的菜单键
-    # 正面：拿在手里的样子（按键边在上），从左上方斜看，看得到屏、上边的开关
-    render(acts, 'front.png', (cx + 1, cy + 1, cz), (0.32, 0.66, -1.0), 118, (0, 1, 0))
+    # 正面：拿在手里的样子（按键边在上），舒展 3/4 视角展示正面新版界面与顶部三键
+    render(acts, 'front.png', (cx + 0.5, cy + 0.5, cz), (0.28, 0.56, -1.0), 124, (0, 1, 0), angle=24)
     # 背面：绕竖轴翻过来，按键边还在上；后盖、喇叭孔、四颗螺丝
     render(acts, 'back.png', (cx, cy, cz), (0.32, 0.6, 1.0), 120, (0, 1, 0))
     # 开关特写：从上往下看按键那条长边，稍微偏前；屏在画面下方（字是正的），后盖在上方
