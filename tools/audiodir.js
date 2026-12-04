@@ -14,8 +14,8 @@ fs.mkdirSync(out, { recursive: true });
 
 const names = process.argv.slice(2);
 if (!names.length) {
-    // 默认：牛津3000 (Ava -20%) + 日语 N5-N2 (Nanami -20%)
-    names.push('ox3000_ava_slow20', 'n5_nanami_slow20', 'n4_nanami_slow20', 'n3_nanami_slow20', 'n2_nanami_slow20');
+    // 默认：牛津3000 (Ava -10% 20k CELT) + 日语 N5 (Nanami -10% 20k CELT)
+    names.push('ox3000_ava_celt20', 'n5_nanami_celt20');
 }
 
 const PART = 0x8C0000;   // 8.75 MiB（和 partitions.csv 的 audio 一致）

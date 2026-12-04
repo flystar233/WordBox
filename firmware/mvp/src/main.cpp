@@ -102,6 +102,8 @@ static bool g_audio_ready = false;
 static bool g_book_error = false;
 static int g_book_cursor = 0;
 static int g_want_book = -1;
+static int g_book_mastered[24] = {};
+static constexpr uint32_t LONG_PRESS_MS = 500;
 static int g_vol_shift = 8;                  // 8 = 0dB（默认最大声）；9/10/11 = -6/-12/-18dB
 static constexpr int kCarrierPrescale = 5;   // 80MHz/5 = 16MHz 载波，噪声更低
 static bool g_examples_ready = false;
@@ -113,20 +115,136 @@ static int g_test_idx = 0;
 #endif
 
 static void draw_body(int y, const char *text) {
-    text_draw(6, y, text, font_examples_glyphs, font_examples_count, font_examples_bits, true);
+    text_draw(8, y, text, font_examples_glyphs, font_examples_count, font_examples_bits, true);
 }
 
 static void draw_rule(int y) {
-    for (int x = 6; x < view_w() - 6; ++x) lpix(x, y, true);
+    // 细腻虚点线，降低视觉噪音，让焦点集中在词头与正文。
+    for (int x = 8; x < view_w() - 8; x += 3) lpix(x, y, true);
+}
+
+static void draw_rrect_fill(int x, int y, int w, int h, bool black = true) {
+    for (int row = 0; row < h; ++row) {
+        const int inset = (w >= 4 && h >= 4 && (row == 0 || row == h - 1)) ? 1 : 0;
+        for (int col = inset; col < w - inset; ++col) lpix(x + col, y + row, black);
+    }
+}
+
+static void draw_rrect_frame(int x, int y, int w, int h, bool black = true) {
+    if (w < 3 || h < 3) return;
+    for (int col = 1; col < w - 1; ++col) {
+        lpix(x + col, y, black);
+        lpix(x + col, y + h - 1, black);
+    }
+    for (int row = 1; row < h - 1; ++row) {
+        lpix(x, y + row, black);
+        lpix(x + w - 1, y + row, black);
+    }
+}
+
+static void draw_bitmap9(int x, int y, const uint16_t rows[9], bool black) {
+    for (int r = 0; r < 9; ++r) {
+        for (int c = 0; c < 9; ++c) {
+            if (rows[r] & (1u << (8 - c))) lpix(x + c, y + r, black);
+        }
+    }
+}
+
+static void draw_icon_speaker(int x, int y, bool black = true) {
+    static constexpr uint16_t kSpk[9] = {
+        0b000010000,
+        0b000110100,
+        0b011110010,
+        0b011110101,
+        0b011110101,
+        0b011110101,
+        0b011110010,
+        0b000110100,
+        0b000010000,
+    };
+    draw_bitmap9(x, y, kSpk, black);
+}
+
+static void draw_icon_moon(int x, int y, bool black = true) {
+    static constexpr uint16_t kMoon[9] = {
+        0b000111000,
+        0b011110000,
+        0b111100000,
+        0b111000000,
+        0b111000000,
+        0b111000000,
+        0b111100001,
+        0b011111110,
+        0b001111100,
+    };
+    draw_bitmap9(x, y, kMoon, black);
+}
+
+static void draw_toggle_pill(int right_x, int y, bool on) {
+    constexpr int w = 24, h = 12;
+    const int x = right_x - w;
+    if (on) {
+        draw_rrect_fill(x, y, w, h, true);
+        draw_rrect_fill(x + w - 10, y + 2, 8, 8, false);
+    } else {
+        draw_rrect_frame(x, y, w, h, true);
+        draw_rrect_fill(x + 2, y + 2, 8, 8, true);
+    }
+}
+
+static void draw_vol_bars(int right_x, int baseline, int level) {
+    // 4 格阶梯柱（level 1..4 对应 -18/-12/-6/0 dB），总宽 4*3 + 3*2 = 18 px
+    const int x0 = right_x - 18;
+    for (int i = 0; i < 4; ++i) {
+        const int bh = 4 + i * 2;
+        const int bx = x0 + i * 5;
+        const int by = baseline - bh + 1;
+        if (i < level) {
+            for (int r = 0; r < bh; ++r)
+                for (int c = 0; c < 3; ++c) lpix(bx + c, by + r, true);
+        } else {
+            for (int c = 0; c < 3; ++c) { lpix(bx + c, by, true); lpix(bx + c, by + bh - 1, true); }
+            for (int r = 0; r < bh; ++r) { lpix(bx, by + r, true); lpix(bx + 2, by + r, true); }
+        }
+    }
+}
+
+static int draw_keycap(int x, int baseline, char sym) {
+    // 11x11 圆角反白微型键帽，视觉直接对应机身顶部三颗实体键
+    const int y = baseline - 9;
+    draw_rrect_fill(x, y, 11, 11, true);
+    if (sym == 'U') {
+        for (int r = 0; r < 4; ++r)
+            for (int c = 5 - r; c <= 5 + r; ++c) lpix(x + c, y + 3 + r, false);
+    } else if (sym == 'D') {
+        for (int r = 0; r < 4; ++r)
+            for (int c = 2 + r; c <= 8 - r; ++c) lpix(x + c, y + 4 + r, false);
+    } else {
+        draw_rrect_fill(x + 3, y + 3, 5, 5, false);
+    }
+    return 11;
+}
+
+static int draw_key_hint(int x, int baseline, char sym, const char *label) {
+    x += draw_keycap(x, baseline, sym) + 3;
+    text_draw(x, baseline, label, font_examples_glyphs, font_examples_count, font_examples_bits, true);
+    return x + text_w(label, font_examples_glyphs, font_examples_count);
+}
+
+static void draw_key_hint_right(int right_x, int baseline, char sym, const char *label) {
+    const int w = 11 + 3 + text_w(label, font_examples_glyphs, font_examples_count);
+    draw_key_hint(right_x - w, baseline, sym, label);
 }
 
 static void draw_footer(const char *hint, const char *count) {
     const int baseline = view_h() - 4;
     draw_rule(baseline - 13);
-    draw_body(baseline, hint);
-    const int width = text_w(count, font_examples_glyphs, font_examples_count);
-    text_draw(view_w() - 6 - width, baseline, count, font_examples_glyphs,
-              font_examples_count, font_examples_bits, true);
+    if (*hint) draw_body(baseline, hint);
+    if (*count) {
+        const int width = text_w(count, font_examples_glyphs, font_examples_count);
+        text_draw(view_w() - 8 - width, baseline, count, font_examples_glyphs,
+                  font_examples_count, font_examples_bits, true);
+    }
 }
 
 template <typename G>
@@ -167,19 +285,19 @@ static void truncate_label(const char *word, int maxw, const G *glyphs, int coun
 
 static void draw_examples(const char *word) {
     constexpr int rows = 5;
-    // 顶部左侧留给标题，右侧为电量图标与数字预留 58 px，避免重叠。
-    const int title_maxw = view_w() - 64;
+    // 顶部左侧留给标题，右侧为电量图标与数字预留 60 px，避免重叠。
+    const int title_maxw = view_w() - 68;
     if (glyph_text_right(word, font20_glyphs, font20_count) <= title_maxw) {
-        text_draw(6, 23, word, font20_glyphs, font20_count, font20_bits, true);
+        text_draw(8, 22, word, font20_glyphs, font20_count, font20_bits, true);
     } else if (glyph_text_right(word, font_examples_glyphs, font_examples_count) <= title_maxw) {
-        draw_body(19, word);
+        draw_body(18, word);
     } else {
         char label[132];
         truncate_label(word, title_maxw, font_examples_glyphs, font_examples_count, label, sizeof label);
-        draw_body(19, label);
+        draw_body(18, label);
     }
-    draw_rule(28);
-    if (!*g_example) draw_body(48, g_examples_ready ? "无详解" : "未安装详解包");
+    draw_rule(26);
+    if (!*g_example) draw_body(52, g_examples_ready ? "无详解" : "未安装详解包");
     int row = 0;
     const char *p = g_example;
     while (*p) {
@@ -190,7 +308,7 @@ static void draw_examples(const char *word) {
             const int cp = u8_next(next);
             const auto *glyph = glyph_find(font_examples_glyphs, font_examples_count, cp);
             const int advance = glyph ? glyph->w + 1 : 6;
-            if (p != start && width + advance > view_w() - 12) break;
+            if (p != start && width + advance > view_w() - 16) break;
             width += advance;
             if (cp == ' ') space = p;
             p = next;
@@ -202,7 +320,7 @@ static void draw_examples(const char *word) {
             if (n < sizeof line) {
                 memcpy(line, start, n);
                 line[n] = 0;
-                draw_body(43 + 14 * (row % rows), line);
+                draw_body(40 + 14 * (row % rows), line);
             }
         }
         ++row;
@@ -217,14 +335,24 @@ static void draw_examples(const char *word) {
         }
     }
     g_example_pages = row ? (row + rows - 1) / rows : 1;
-    char foot[32];
-    if (g_example_pages > 1) {
-        snprintf(foot, sizeof foot, "%s%d / %d%s", g_example_page > 0 ? "< " : "",
-                 g_example_page + 1, g_example_pages, g_example_page + 1 < g_example_pages ? " >" : "");
-    } else {
-        snprintf(foot, sizeof foot, "%s", row ? "1 / 1" : "");
+    const int baseline = view_h() - 4;
+    draw_rule(baseline - 13);
+    draw_key_hint(8, baseline, 'M', "返回");
+    if (row) {
+        char foot[24];
+        snprintf(foot, sizeof foot, "%d/%d", g_example_page + 1, g_example_pages);
+        const int fw = text_w(foot, font_examples_glyphs, font_examples_count);
+        const int rx = view_w() - 8;
+        text_draw(rx - fw, baseline, foot, font_examples_glyphs, font_examples_count, font_examples_bits, true);
+        if (g_example_pages > 1 && g_example_pages <= 6) {
+            const int dots_w = g_example_pages * 7 - 3;
+            const int dx0 = rx - fw - 7 - dots_w;
+            for (int i = 0; i < g_example_pages; ++i) {
+                if (i == g_example_page) draw_rrect_fill(dx0 + i * 7, baseline - 6, 4, 4, true);
+                else draw_rrect_frame(dx0 + i * 7, baseline - 6, 4, 4, true);
+            }
+        }
     }
-    draw_footer("中键: 返回", foot);
 }
 
 #if defined(WC_FB_DUMP) || defined(WC_FB_SCAN)
@@ -265,48 +393,118 @@ static void panel_fill(int x, int y, int w, int h) {
         for (int col = x; col < x + w; ++col) lpix(col, row, true);
 }
 
+static int count_book_mastered(int book) {
+    if (!g_study_ready || book < 0 || book >= books_count()) return 0;
+    const int total = book_words(book);
+    const unsigned dcount = dict_count();
+    uint32_t ids[128];
+    int mastered = 0;
+    for (int base = 0; base < total; base += 128) {
+        const int got = book_read_words_for(book, base, ids, 128);
+        if (got <= 0) break;
+        for (int j = 0; j < got; ++j) {
+            if (ids[j] < dcount && study::state(ids[j]) == 1) ++mastered;
+        }
+    }
+    return mastered;
+}
+
+static void refresh_books_mastered() {
+    const int n = books_count();
+    for (int i = 0; i < n && i < 24; ++i) g_book_mastered[i] = count_book_mastered(i);
+}
+
 static void draw_books() {
-    draw_body(15, g_first_book ? "请选择一本词书" : "词书");
-    draw_rule(22);
+    draw_body(14, g_first_book ? "请选择一本词书" : "词书");
+    draw_rule(20);
     const int count = books_count();
-    constexpr int rows = 4, row_h = 18;
+    constexpr int rows = 4, row_h = 19;
     const int last_start = count > rows ? count - rows : 0;
     int first = g_book_cursor > 0 ? g_book_cursor - 1 : 0;
     if (first > last_start) first = last_start;
+    const bool has_bar = count > rows;
+    const int row_right = has_bar ? view_w() - 14 : view_w() - 8;
     for (int row = 0; row < rows && first + row < count; ++row) {
-        const int i = first + row, y = 25 + row * row_h;
+        const int i = first + row, y = 24 + row * row_h;
         const bool selected = i == g_book_cursor;
-        if (selected) panel_fill(6, y, view_w() - 12, row_h - 1);
-        panel_text(12, y + 13, book_name(i), !selected);
-        if (!g_first_book && i == book_current()) panel_text(126, y + 13, "当前", !selected);
+        if (selected) draw_rrect_fill(8, y, row_right - 8, row_h - 2, true);
+        const char *name = book_name(i);
+        panel_text(14, y + 13, name, !selected);
+        int tag_x = 14 + text_w(name, font_examples_glyphs, font_examples_count) + 5;
+        if (book_has_audio(i)) {
+            draw_icon_speaker(tag_x, y + 4, !selected);
+            tag_x += 12;
+        }
         char words[24];
-        snprintf(words, sizeof words, "%d 词", book_words(i));
-        panel_right(view_w() - 12, y + 13, words, !selected);
+        const int done = (i >= 0 && i < 24) ? g_book_mastered[i] : 0;
+        if (done > 0) snprintf(words, sizeof words, "%d/%d", done, book_words(i));
+        else snprintf(words, sizeof words, "%d 词", book_words(i));
+        const int ww = text_w(words, font_examples_glyphs, font_examples_count);
+        const int words_left = row_right - 5 - ww;
+        if (!g_first_book && i == book_current() && tag_x + 28 < words_left) {
+            panel_text(tag_x, y + 13, "当前", !selected);
+        }
+        panel_text(words_left, y + 13, words, !selected);
+    }
+    // 右侧极细滚动条，直观呈现 15 本书所在窗口位置。
+    if (has_bar) {
+        const int bx = view_w() - 9, by0 = 25, bh = rows * row_h - 4;
+        for (int y = by0; y < by0 + bh; y += 3) lpix(bx, y, true);
+        const int thumb_h = (bh * rows) / count < 10 ? 10 : (bh * rows) / count;
+        const int thumb_y = by0 + ((bh - thumb_h) * first) / last_start;
+        for (int y = thumb_y; y < thumb_y + thumb_h; ++y) { lpix(bx, y, true); lpix(bx + 1, y, true); }
+    }
+    const int baseline = view_h() - 4;
+    draw_rule(baseline - 13);
+    if (g_book_error) {
+        draw_body(baseline, g_first_book ? "无法开始学习，请重试" : "无法打开词书");
+    } else {
+        int x = 8;
+        x += draw_keycap(x, baseline, 'U') + 2;
+        x = draw_key_hint(x, baseline, 'D', "选择") + 10;
+        draw_key_hint(x, baseline, 'M', g_first_book ? "开始" : "确认");
     }
     char position[24];
-    snprintf(position, sizeof position, "%d / %d", g_book_cursor + 1, count);
-    const char *hint = g_first_book
-        ? (g_book_error ? "无法开始学习，请重试" : "上下:选择 中键:开始")
-        : (g_book_error ? "无法打开词书" : "上下:选择 中键:确认 长按:返回");
-    draw_footer(hint, position);
+    snprintf(position, sizeof position, "%d/%d", g_book_cursor + 1, count);
+    panel_right(view_w() - 8, baseline, position);
 }
 
 static void draw_settings() {
-    draw_body(15, "设置");
-    draw_rule(22);
-    draw_body(43, "单词读音");
-    panel_right(view_w() - 12, 43, !g_audio_ready ? "不可用" : g_autoplay ? "开" : "关");
-    draw_rule(51);
-    draw_body(69, "音量");
-    char volume[16];
-    snprintf(volume, sizeof volume, "%d dB", (8 - g_vol_shift) * 6);
-    panel_right(view_w() - 12, 69, g_audio_ready ? volume : "--");
-    draw_rule(77);
-    draw_body(95, "深睡");
+    draw_body(14, "设置");
+    draw_rule(20);
+    // 第 1 行：单词读音 + 像素拨动开关
+    draw_icon_speaker(10, 29, true);
+    panel_text(23, 38, "单词读音");
+    if (!g_audio_ready) {
+        panel_right(view_w() - 10, 38, "不可用");
+    } else {
+        draw_toggle_pill(view_w() - 10, 28, g_autoplay);
+        panel_right(view_w() - 39, 38, g_autoplay ? "开" : "关");
+    }
+    draw_rule(47);
+    // 第 2 行：音量 + 4 格阶梯柱
+    panel_text(10, 66, "音量");
+    if (!g_audio_ready) {
+        panel_right(view_w() - 10, 66, "--");
+    } else {
+        const int level = 12 - g_vol_shift;  // 8→4, 9→3, 10→2, 11→1
+        draw_vol_bars(view_w() - 10, 65, level);
+        char volume[16];
+        snprintf(volume, sizeof volume, "%d dB", (8 - g_vol_shift) * 6);
+        panel_right(view_w() - 34, 66, volume);
+    }
+    draw_rule(75);
+    // 第 3 行：深睡 + 弯月图标
+    draw_icon_moon(10, 84, true);
+    panel_text(23, 94, "深睡");
     char sleep_hint[32];
     snprintf(sleep_hint, sizeof sleep_hint, "%u 分钟无操作", static_cast<unsigned>(IDLE_SLEEP_MINUTES));
-    panel_right(view_w() - 12, 95, sleep_hint);
-    draw_footer("上:读音 下:音量", "中键:返回");
+    panel_right(view_w() - 10, 94, sleep_hint);
+    const int baseline = view_h() - 4;
+    draw_rule(baseline - 13);
+    int x = draw_key_hint(8, baseline, 'U', "读音") + 10;
+    draw_key_hint(x, baseline, 'D', "音量");
+    draw_key_hint_right(view_w() - 8, baseline, 'M', "返回");
 }
 
 // ---------- 电量 ----------
@@ -350,21 +548,21 @@ static bool refresh_battery() {
 static void draw_battery() {
     refresh_battery();
     const int pct = g_battery_pct;
-    const int iw = 16, ih = 9;
-    const int ix = view_w() - 6 - iw - 3, iy = 5;
-    for (int x = 0; x < iw; x++) { lpix(ix + x, iy, true); lpix(ix + x, iy + ih - 1, true); }
-    for (int y = 0; y < ih; y++) { lpix(ix, iy + y, true); lpix(ix + iw - 1, iy + y, true); }
-    for (int y = 2; y < ih - 2; y++) lpix(ix + iw, iy + y, true);
-    const int fill = (iw - 4) * pct / 100;
-    for (int x = 0; x < fill; x++) for (int y = 2; y < ih - 2; y++) lpix(ix + 2 + x, iy + y, true);
+    const int iw = 18, ih = 10;
+    const int ix = view_w() - 8 - iw - 2, iy = 4;
+    draw_rrect_frame(ix, iy, iw, ih, true);
+    for (int y = 3; y < ih - 3; ++y) { lpix(ix + iw, iy + y, true); lpix(ix + iw + 1, iy + y, true); }
+    const int fill = ((iw - 4) * pct + 50) / 100;
+    for (int x = 0; x < fill && x < iw - 4; ++x)
+        for (int y = 2; y < ih - 2; ++y) lpix(ix + 2 + x, iy + y, true);
     char txt[8];
-    snprintf(txt, sizeof txt, "%d", pct);      // 不显示百分号，避免挤到电池图标
-    panel_right(ix - 5, iy + 8, txt);
+    snprintf(txt, sizeof txt, "%d", pct);
+    panel_right(ix - 4, iy + 9, txt);
 }
 
 static void draw_title(const char *word, const Glyph *glyphs, int count, const uint8_t *bits, bool centered) {
     if (!centered) {
-        text_draw(10, 47, word, glyphs, count, bits, true);
+        text_draw(10, 45, word, glyphs, count, bits, true);
         return;
     }
     int x = 0, left = view_w(), right = 0, top = view_h(), bottom = -view_h();
@@ -378,7 +576,7 @@ static void draw_title(const char *word, const Glyph *glyphs, int count, const u
         if (gy + g->h > bottom) bottom = gy + g->h;
         x += g->w + 1;
     }
-    if (left < right) text_draw((view_w() - left - right) / 2, (view_h() - top - bottom) / 2,
+    if (left < right) text_draw((view_w() - left - right) / 2, (20 + view_h() - 18 - top - bottom) / 2,
                                  word, glyphs, count, bits, true);
 }
 
@@ -405,25 +603,69 @@ static bool study_has_card() {
 }
 
 static void draw_study_card(const char *w, const char *ph, const char *cn) {
-    panel_text(10, 13, book_name(book_current()));
-    const auto &r = study::round();
-    const unsigned total = static_cast<unsigned>(r.left) + static_cast<unsigned>(r.passed);
-    if (total && r.book == book_current()) {
-        char progress[16];
-        snprintf(progress, sizeof progress, "%u/%u", static_cast<unsigned>(r.passed) + 1u, total);
-        panel_right(view_w() - 62, 13, progress);
+    const int cur = book_current();
+    const char *bname = book_name(cur);
+    panel_text(8, 13, bname);
+    char progress[24] = "";
+    int prog_left = view_w() - 60;
+    const int total = db_count();
+    const int done = (cur >= 0 && cur < 24) ? g_book_mastered[cur] : 0;
+    if (total > 0) {
+        snprintf(progress, sizeof progress, "%d/%d", done, total);
+        const int pw = text_w(progress, font_examples_glyphs, font_examples_count);
+        prog_left = view_w() - 60 - pw;
+        panel_text(prog_left, 13, progress);
     }
+    if (study_has_card()) {
+        const uint8_t st = study::state(dict_index(study::round().cards[0]));
+        if (st == 2 || st == 3) {
+            const int bx = 8 + text_w(bname, font_examples_glyphs, font_examples_count) + 5;
+            const int bw = text_w("复习", font_examples_glyphs, font_examples_count) + 6;
+            if (bx + bw + 4 < prog_left) {
+                draw_rrect_fill(bx, 3, bw, 12, true);
+                panel_text(bx + 3, 13, "复习", false);
+            }
+        }
+    }
+    // 顶栏下方 2 px 全宽极细学习进度轨（虚点底轨 + 已掌握实心段）
+    const int track_x = 8, track_w = view_w() - 16;
+    for (int x = track_x; x < track_x + track_w; x += 3) lpix(x, 19, true);
+    if (total > 0 && done > 0) {
+        int fill = static_cast<int>((static_cast<int64_t>(track_w) * done) / total);
+        if (fill < 2) fill = 2;
+        if (fill > track_w) fill = track_w;
+        for (int x = track_x; x < track_x + fill; ++x) { lpix(x, 18, true); lpix(x, 19, true); }
+    }
+
+    const int baseline = view_h() - 4;
     if (!g_revealed) {
         draw_headword(w, true);
-        draw_footer(g_study_error ? "保存失败，请重试" : "下:已熟跳过", "中键:释义");
+        draw_rule(baseline - 13);
+        if (g_study_error) {
+            draw_body(baseline, "保存失败，请重试");
+        } else if (study::can_undo()) {
+            int x = draw_key_hint(8, baseline, 'U', "撤销") + 10;
+            draw_key_hint(x, baseline, 'D', "跳过");
+        } else {
+            draw_key_hint(8, baseline, 'D', "已熟跳过");
+        }
+        draw_key_hint_right(view_w() - 8, baseline, 'M', "释义");
         return;
     }
-    draw_headword(w);
-    if (*ph) text_draw(10, 61, ph, font12l_glyphs, font12l_count, font12l_bits, true);
-    for (int x = 10; x < view_w() - 10; ++x) lpix(x, 65, true);
 
-    // 释义沿整屏宽度排版，保留三行和独立页脚。
-    int y = 78, line = 0;
+    draw_headword(w);
+    int y_body;
+    if (*ph) {
+        text_draw(10, 58, ph, font12l_glyphs, font12l_count, font12l_bits, true);
+        draw_rule(62);
+        y_body = 75;
+    } else {
+        draw_rule(54);
+        y_body = 69;
+    }
+
+    // 释义沿整屏宽度排版，保留三行（13 px 行距，底部与页脚线留足呼吸感）。
+    int y = y_body, line = 0;
     char buf[256];
     const int maxw = view_w() - 20;
     const char *p = cn;
@@ -450,12 +692,19 @@ static void draw_study_card(const char *w, const char *ph, const char *cn) {
         memcpy(buf, start, len);
         buf[len] = 0;
         panel_text(10, y, buf);
-        y += 12;
+        y += 13;
         line++;
         if (*p == '\n') p++;
         while (*p == ' ') p++;
     }
-    draw_footer(g_study_error ? "保存失败，请重试" : "上:记得 下:忘了", g_examples_ready ? "中键:详解" : "");
+    draw_rule(baseline - 13);
+    if (g_study_error) {
+        draw_body(baseline, "保存失败，请重试");
+    } else {
+        int x = draw_key_hint(8, baseline, 'U', "记得") + 10;
+        draw_key_hint(x, baseline, 'D', "忘了");
+    }
+    if (g_examples_ready) draw_key_hint_right(view_w() - 8, baseline, 'M', "详解");
 }
 
 static void draw_page() {
@@ -474,12 +723,16 @@ static void draw_page() {
     else if (g_page == Page::Examples) draw_examples(w);
     else if (g_page == Page::Settings) draw_settings();
     else if (index < 0) {
-        panel_text(10, 13, book_name(book_current()));
+        panel_text(8, 14, book_name(book_current()));
+        draw_rule(20);
         char status[40];
         snprintf(status, sizeof status, "本轮记得 %u 词", unsigned(r.passed));
-        panel_text(10, 45, r.passed && r.book == book_current() ? status : "开始学习");
-        if (g_study_error) panel_text(10, 78, "保存失败，请重试");
-        draw_footer("中键:下一轮", "长按上:词书");
+        panel_text(10, 56, r.passed && r.book == book_current() ? status : "开始学习");
+        if (g_study_error) panel_text(10, 80, "保存失败，请重试");
+        const int baseline = view_h() - 4;
+        draw_rule(baseline - 13);
+        draw_key_hint(8, baseline, 'M', "下一轮");
+        draw_key_hint_right(view_w() - 8, baseline, 'U', "长按词书");
     } else draw_study_card(w, ph, cn);
     draw_battery();
     st7305_flush();
@@ -490,7 +743,7 @@ static void draw_page() {
 
 static void maybe_play_current() {
     if (g_autoplay && g_audio_ready && study_has_card()) {
-        audio_play(study::round().cards[0]);
+        audio_start(study::round().cards[0]);
     }
 }
 
@@ -547,16 +800,21 @@ static void start_study_round() {
 }
 
 static void handle_key(int pin, bool longp) {
+    // 任意按键事件先立刻停播：既支持连刷打断语音，也确保写 Flash 前音频定时器已停。
+    audio_mute();
     if (g_page == Page::Books) {
         if (pin == PIN_KEY_MENU) {
             if (g_first_book) {
                 if (longp) return;
                 if (book_select(g_book_cursor)) {
+                    study::clear_undo();
                     start_study_round();
                     if (!g_study_error) {
 #ifndef WC_DEBUG
                         g_prefs.putInt("book", g_book_cursor);
 #endif
+                        if (g_book_cursor >= 0 && g_book_cursor < 24)
+                            g_book_mastered[g_book_cursor] = count_book_mastered(g_book_cursor);
                         g_first_book = g_book_error = false;
                         g_page = Page::Study;
                         draw_page();
@@ -566,13 +824,21 @@ static void handle_key(int pin, bool longp) {
                     g_book_error = true;
                 } else g_book_error = true;
             } else if (longp || g_book_cursor == book_current()) {
+                if (!study_has_card()) start_study_round();
                 g_page = Page::Study;
             } else if (book_select(g_book_cursor)) {
 #ifndef WC_DEBUG
                 g_prefs.putInt("book", g_book_cursor);
 #endif
+                study::clear_undo();
                 g_revealed = g_study_error = false;
+                if (!study_has_card()) start_study_round();
+                if (g_book_cursor >= 0 && g_book_cursor < 24)
+                    g_book_mastered[g_book_cursor] = count_book_mastered(g_book_cursor);
                 g_page = Page::Study;
+                draw_page();
+                maybe_play_current();
+                return;
             } else {
                 g_book_error = true;
             }
@@ -588,6 +854,7 @@ static void handle_key(int pin, bool longp) {
     if (pin == PIN_KEY_UP && longp) {          // 长按上：选书
         g_book_cursor = book_current();
         g_book_error = false;
+        refresh_books_mastered();
         g_page = Page::Books;
         draw_page();
         return;
@@ -598,6 +865,7 @@ static void handle_key(int pin, bool longp) {
         return;
     }
     if (g_page == Page::Settings) {
+        bool preview_vol = false;
         if (pin == PIN_KEY_MENU) {
             g_page = Page::Study;
         } else if (!longp && g_audio_ready) {
@@ -612,9 +880,11 @@ static void handle_key(int pin, bool longp) {
 #ifndef WC_DEBUG
                 g_prefs.putInt("vol", g_vol_shift);
 #endif
+                preview_vol = g_autoplay;
             }
         }
         draw_page();
+        if (preview_vol) maybe_play_current();
         return;
     }
     if (g_page == Page::Examples) {
@@ -639,9 +909,9 @@ static void handle_key(int pin, bool longp) {
     }
     bool card_changed = false;
     if (!longp && !study_has_card()) {
-        if (pin == PIN_KEY_MENU) {
+        if (pin == PIN_KEY_MENU || pin == PIN_KEY_DOWN) {
             start_study_round();
-            card_changed = !g_study_error;
+            card_changed = !g_study_error && study_has_card();
         }
     } else if (!longp && pin == PIN_KEY_MENU) {
         if (!g_revealed) g_revealed = true;
@@ -650,13 +920,31 @@ static void handle_key(int pin, bool longp) {
             g_example_page = 0;
             g_page = Page::Examples;
         }
+    } else if (!longp && !g_revealed && pin == PIN_KEY_UP) {
+        // 未揭晓时短按上键：撤销上一次手滑跳过或误评，拉回刚才那个词。
+        if (study::can_undo()) {
+            g_study_error = !study::undo();
+            if (!g_study_error) {
+                const int cur = book_current();
+                if (cur >= 0 && cur < 24) g_book_mastered[cur] = count_book_mastered(cur);
+                g_revealed = false;
+                card_changed = study_has_card();
+            }
+        }
     } else if (!longp && (g_revealed || pin == PIN_KEY_DOWN)) {
         // 未揭晓时，下键是熟词快进；揭晓后才按上下键自评。
         const bool remembered = !g_revealed || pin == PIN_KEY_UP;
-        g_study_error = !study::grade(dict_index(study::round().cards[0]), remembered);
+        const uint32_t word_id = dict_index(study::round().cards[0]);
+        const uint8_t before = study::state(word_id);
+        g_study_error = !study::grade(word_id, remembered);
         if (!g_study_error) {
+            const uint8_t after = study::state(word_id);
+            const int cur = book_current();
+            if (cur >= 0 && cur < 24) g_book_mastered[cur] += (after == 1 ? 1 : 0) - (before == 1 ? 1 : 0);
             g_revealed = false;
-            card_changed = true;
+            // 本轮走完后自动无缝接上下一轮，不再每 5 词停下要求按中键。
+            if (!study_has_card()) start_study_round();
+            card_changed = !g_study_error && study_has_card();
         }
     }
     draw_page();
@@ -695,7 +983,7 @@ static void deep_sleep_now() {
 struct Key {
     explicit Key(int gpio) : pin(gpio) {}
     int pin;
-    bool down = false, raw = false, suppress_release = false;
+    bool down = false, raw = false, suppress_release = false, long_fired = false;
     uint32_t t0 = 0, t_change = 0;
 };
 static Key g_keys[] = {Key(PIN_KEY_UP), Key(PIN_KEY_MENU), Key(PIN_KEY_DOWN)};
@@ -839,10 +1127,14 @@ void setup() {
     }
     if (study::has_progress()) {
         if (g_want_book < 0 && study::round().left) book_select(study::round().book);
+        if (!study_has_card()) start_study_round();
+        const int cur = book_current();
+        if (cur >= 0 && cur < 24) g_book_mastered[cur] = count_book_mastered(cur);
         g_page = Page::Study;
     } else {
         g_first_book = true;
         g_book_cursor = book_current();
+        refresh_books_mastered();
         g_page = Page::Books;
     }
 #endif
@@ -922,8 +1214,7 @@ void setup() {
     Serial.printf("MVP 就绪：%d 词\n", db_count());
 #endif
 #if !defined(WC_FB_SCAN) && !defined(WC_AUDIO_SCAN) && !defined(WC_SELFTEST)
-    // 冷启动时若已开读音则播当前学习词；唤醒或异常重启保持安静。
-    if (g_page == Page::Study && esp_reset_reason() == ESP_RST_POWERON) maybe_play_current();
+    // 开机、唤醒与复位均保持安静，避免烧录或意外重启突然出声；切到新词或长按下键再朗读。
 #endif
 }
 
@@ -966,29 +1257,40 @@ void loop() {
 #endif
     static uint32_t last_key = millis();
 
+    audio_tick();
+    const uint32_t now = millis();
     for (auto &k : g_keys) {
         bool raw = digitalRead(k.pin) == LOW;
-        if (raw != k.raw) { k.raw = raw; k.t_change = millis(); }
-        if (millis() - k.t_change < 20) continue;   // 消抖 20ms
+        if (raw != k.raw) { k.raw = raw; k.t_change = now; }
+        if (now - k.t_change < 20) continue;   // 消抖 20ms
         bool d = k.raw;
-        if (!d && !k.down) k.suppress_release = false;
+        if (!d && !k.down) { k.suppress_release = false; k.long_fired = false; }
         if (d != k.down) {
             k.down = d;
             if (d) {
-                k.t0 = millis();
-                last_key = millis();
+                k.t0 = now;
+                k.long_fired = false;
+                last_key = now;
+                // 按下瞬间立即打断正在播的语音，保证连刷零卡顿。
+                if (!k.suppress_release && audio_busy()) audio_mute();
             } else {
-                uint32_t dur = millis() - k.t0;
-                last_key = millis();
-                if (k.suppress_release) { k.suppress_release = false; continue; }
-                bool longp = dur >= 700;
+                last_key = now;
+                const bool skip = k.suppress_release || k.long_fired;
+                k.suppress_release = false;
+                k.long_fired = false;
+                if (skip) continue;
                 diag_key((uint8_t)(60 + (k.pin == PIN_KEY_UP ? 0 : k.pin == PIN_KEY_MENU ? 1 : 2)));
-                handle_key(k.pin, longp);
+                handle_key(k.pin, false);
             }
+        } else if (d && !k.suppress_release && !k.long_fired && now - k.t0 >= LONG_PRESS_MS) {
+            // 按满 500 ms 立即触发长按，不等松手。
+            k.long_fired = true;
+            last_key = now;
+            diag_key((uint8_t)(60 + (k.pin == PIN_KEY_UP ? 0 : k.pin == PIN_KEY_MENU ? 1 : 2)));
+            handle_key(k.pin, true);
         }
     }
-    const uint32_t now = millis();
-    if (now - last_key >= IDLE_SLEEP_MS) {
+    if (now - last_key >= IDLE_SLEEP_MS && !audio_busy()) {
         bool settled = true;
         for (const auto &k : g_keys) {
             if (now - k.t_change < 20) settled = false;

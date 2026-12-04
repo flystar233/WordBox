@@ -17,6 +17,13 @@ uint8_t *states;
 uint32_t count, crc, generation, tail;
 int active = -1;
 Round current{};
+struct Undo {
+    bool valid;
+    uint32_t word;
+    uint8_t prev_state;
+    Round prev_round;
+};
+Undo last_undo{};
 
 uint32_t hash(const void *p, size_t n, uint32_t h = 2166136261u) {
     auto b = static_cast<const uint8_t *>(p);
@@ -95,6 +102,7 @@ bool open(uint32_t dictionary_crc, unsigned words) {
     generation = 0;
     tail = 0;
     current = {};
+    last_undo = {};
     part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, static_cast<esp_partition_subtype_t>(0x45), "study");
     if (!part || part->size < 2 * bank_size || !words || words > bank_size - sizeof(Header) - sizeof(Record) - 4) return false;
     states = static_cast<uint8_t *>(calloc(words, 1));
@@ -117,7 +125,7 @@ bool open(uint32_t dictionary_crc, unsigned words) {
         while (i < sizeof r && bytes[i] == 0xFF) ++i;
         if (i == sizeof r) break;
         if (r.pad != 0 || r.check != hash(&r, offsetof(Record, check)) || !valid(r.round) ||
-            (r.word != no_word && (r.word >= count || r.value < 1 || r.value > 3))) { tail = bank_size; break; }
+            (r.word != no_word && (r.word >= count || r.value > 3))) { tail = bank_size; break; }
         if (r.word != no_word) states[r.word] = static_cast<uint8_t>(r.value);
         current = r.round;
     }
@@ -133,8 +141,17 @@ bool has_progress() {
 const Round &round() { return current; }
 uint8_t state(unsigned word) { return states && word < count ? states[word] : 0; }
 bool begin(const Round &next) { return append(no_word, 0, next); }
+bool can_undo() { return last_undo.valid; }
+void clear_undo() { last_undo.valid = false; }
+bool undo() {
+    if (!last_undo.valid || !states || last_undo.word >= count) return false;
+    if (!append(last_undo.word, last_undo.prev_state, last_undo.prev_round)) return false;
+    last_undo.valid = false;
+    return true;
+}
 bool grade(unsigned word, bool remembered) {
-    if (!current.left || word >= count) return false;
+    if (!current.left || !states || word >= count) return false;
+    const Undo snapshot = {true, word, states[word], current};
     Round next = current;
     const uint16_t card = next.cards[0];
     const bool was_retried = (next.retried & 1u) != 0;
@@ -151,6 +168,8 @@ bool grade(unsigned word, bool remembered) {
         next.retried |= static_cast<uint16_t>(1u << (next.left - 1));
         next_state = 2u;
     }
-    return append(word, next_state, next);
+    if (!append(word, next_state, next)) return false;
+    last_undo = snapshot;
+    return true;
 }
 }

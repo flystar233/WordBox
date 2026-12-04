@@ -22,7 +22,7 @@ FONT_CJK = r'C:\Windows\Fonts\msyh.ttc'      # 微软雅黑（常规）
 FONT_LAT = r'C:\Windows\Fonts\msyhbd.ttc'    # 微软雅黑 粗（英文单词用）
 FONT_LATIN_IPA = r'C:\Windows\Fonts\segoeui.ttf'   # Segoe UI，IPA 覆盖好
 MVP_OUT = os.path.join(ROOT, 'firmware', 'mvp', '.pio', 'local')
-UI_CHARS = '词书设置单自动读音开关音量深睡分钟无操作当前上下选择菜单确认长按返回无法打开不可用例句释义译文未安装包学习先回想词义揭晓记得忘了保存失败请重试本轮开始没有新词或浏览一已熟跳过详解中键'
+UI_CHARS = '词书设置单自动读音开关音量深睡分钟无操作当前上下选择菜单确认长按返回无法打开不可用例句释义译文未安装包学习先回想词义揭晓记得忘了保存失败请重试本轮开始没有新词或浏览一已熟跳过详解中键复习撤销重听'
 
 
 def glyph(font, ch):

@@ -3,7 +3,10 @@
 #include <stdbool.h>
 
 bool audio_init();
-bool audio_play(int word_index);     // 完整播完返回 true
+bool audio_start(int word_index);    // 非阻塞启动播放（按键可随时打断）
+void audio_tick();                   // 主循环推进功放预热、播完收尾
+bool audio_busy();
+bool audio_play(int word_index);     // 同步播完返回 true（测试用）
 void audio_set(int prescaler, int shift);
 void audio_beep(int n);
 int audio_dbg(int i);

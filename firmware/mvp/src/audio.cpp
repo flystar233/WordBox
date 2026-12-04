@@ -20,9 +20,8 @@ constexpr int OSR = 4;
 constexpr int OUTPUT_RATE = OSR * RATE;
 constexpr int TIMER_CLOCK = 80000000;  // ESP32-C3 APB，MVP 固件没有动态调频
 constexpr int TIMER_DIVIDER = 2;
-constexpr int MAX_FRAMES = 32;
-constexpr int FRAME_SAMPLES = 960;
-constexpr int MAX_SAMPLES = FRAME_SAMPLES * MAX_FRAMES;
+constexpr int FRAME_SAMPLES = 960;           // 单包最大 60 ms @ 16 kHz（兼容 20/40/60 ms）
+constexpr int MAX_SAMPLES = RATE * 5 / 2;    // 最长 2.5 s 单词缓冲（80 KiB）
 static_assert(TIMER_CLOCK % (TIMER_DIVIDER * OUTPUT_RATE) == 0, "inexact audio timer rate");
 
 OpusDecoder *s_dec = nullptr;
@@ -35,6 +34,10 @@ volatile bool s_playing = false;
 int s_sub = 0;                 // 4x 线性插值子相位 0..3
 int s_err1 = 0, s_err2 = 0;    // 二阶误差反馈噪声整形历史误差
 uint32_t s_rng = 0x12345678u;  // 轻量 TPDF 抖动，打散静音区极限环空闲音
+enum class PlayState : uint8_t { Idle, Warmup, Playing, Tail };
+PlayState s_state = PlayState::Idle;
+uint32_t s_state_ms = 0, s_timeout_ms = 0;
+bool s_last_ok = false;
 
 inline __attribute__((always_inline)) void write_duty(int duty) {
     // RMW 保留同一寄存器中的分频值。
@@ -88,43 +91,17 @@ bool IRAM_ATTR output_sample(void *) {
     return false;
 }
 
-// 裁剪首尾多余静音并做短淡入淡出，缩短“功放开着但未发声”的底噪暴露窗口。
-void trim_and_fade(int16_t *pcm, int start, int end, int &out_start, int &out_end) {
-    constexpr int win = 64;        // 4 ms 窗
-    constexpr int avg_thr = 160;   // 约 -46 dBFS，保守保留清辅音与气音尾音
-    constexpr int peak_thr = 320;  // 约 -40 dBFS
-    constexpr int margin = 256;    // 前后各留 16 ms 护边
-    constexpr int fade = 128;      // 首尾各 8 ms 线性淡入淡出
-
-    int first = -1, last = -1;
-    for (int i = start; i < end; i += win) {
-        const int stop = (i + win < end) ? (i + win) : end;
-        int32_t sum = 0;
-        int peak = 0;
-        for (int j = i; j < stop; ++j) {
-            const int v = pcm[j] < 0 ? -pcm[j] : pcm[j];
-            sum += v;
-            if (v > peak) peak = v;
-        }
-        const int len = stop - i;
-        if (sum >= avg_thr * len || peak >= peak_thr) {
-            if (first < 0) first = i;
-            last = stop;
-        }
+// 仅裁掉 Opus 尾帧可能多出来的纯静音填充，不二次裁剪或淡出人声首尾（防吞清辅音首尾音）。
+int trim_opus_tail(const int16_t *pcm, int start, int end) {
+    constexpr int silence_thr = 48;  // 约 -57 dBFS，仅识别纯零填充
+    constexpr int keep_tail = 320;   // 保留 20 ms 尾音护边
+    int last = end;
+    while (last > start && (pcm[last - 1] < silence_thr && pcm[last - 1] > -silence_thr)) {
+        --last;
     }
-    if (first >= 0 && last > first) {
-        out_start = first - margin > start ? first - margin : start;
-        out_end = last + margin < end ? last + margin : end;
-    } else {
-        out_start = start;
-        out_end = end;
-    }
-    const int n = out_end - out_start;
-    const int flen = n / 2 < fade ? n / 2 : fade;
-    for (int i = 0; i < flen; ++i) {
-        pcm[out_start + i] = static_cast<int16_t>((static_cast<int32_t>(pcm[out_start + i]) * i) / flen);
-        pcm[out_end - 1 - i] = static_cast<int16_t>((static_cast<int32_t>(pcm[out_end - 1 - i]) * i) / flen);
-    }
+    if (last == start) return end;
+    const int trimmed = last + keep_tail;
+    return trimmed < end ? trimmed : end;
 }
 
 // 一个词对应一条独立的 Opus 流。返回可播放的 PCM 末尾位置，0 表示无法解码。
@@ -132,9 +109,8 @@ int decode_word(int idx, int frames, bool *frame_error = nullptr) {
     s_dbg[0] = frames;
     s_dbg[3] = pack_skip();
     if (frames <= 0 || opus_decoder_ctl(s_dec, OPUS_RESET_STATE) != OPUS_OK) return 0;
-    if (frames > MAX_FRAMES) frames = MAX_FRAMES;  // 保留长词条的前 32 帧
     int samples = 0;
-    for (int k = 0; k < frames; k++) {
+    for (int k = 0; k < frames && samples + FRAME_SAMPLES <= MAX_SAMPLES; k++) {
         const uint8_t *packet = nullptr;
         int len = 0;
         const bool got = pack_frame(idx, k, &packet, &len);
@@ -154,7 +130,8 @@ int decode_word(int idx, int frames, bool *frame_error = nullptr) {
 int audio_dbg(int i) { return (i >= 0 && i < 4) ? s_dbg[i] : 0; }
 
 void audio_set(int prescaler, int shift) {
-    if (!s_ready || s_playing || prescaler < 1 || prescaler > 255 || shift < 8 || shift > 15) return;
+    if (!s_ready || prescaler < 1 || prescaler > 255 || shift < 8 || shift > 15) return;
+    if (s_state != PlayState::Idle) audio_mute();
     sigmadelta_set_prescale(CHANNEL, prescaler);
     s_shift = shift;
 }
@@ -236,6 +213,7 @@ void audio_beep(int n) {
 
 void audio_mute() {
     s_playing = false;
+    s_state = PlayState::Idle;
     if (s_ready) {
         timer_pause(TIMER_GROUP, TIMER_INDEX);
         sigmadelta_set_duty(CHANNEL, 0);
@@ -243,14 +221,18 @@ void audio_mute() {
     digitalWrite(PIN_AMP_EN, LOW);
 }
 
-bool audio_play(int idx) {
+bool audio_busy() { return s_state != PlayState::Idle; }
+
+bool audio_start(int idx) {
+    audio_mute();
+    s_last_ok = false;
     diag_play_begin(idx);
     const int end = s_ready ? decode_word(idx, pack_frames(idx)) : 0;
     if (!end) { diag_stage(DIAG_NO_AUDIO); return false; }
     diag_stage(DIAG_DECODE_DONE);
 
-    int play_start = pack_skip(), play_end = end;
-    trim_and_fade(s_pcm, pack_skip(), end, play_start, play_end);
+    const int play_start = pack_skip();
+    const int play_end = trim_opus_tail(s_pcm, play_start, end);
     if (play_end <= play_start) { diag_stage(DIAG_NO_AUDIO); return false; }
 
     s_pos = play_start;
@@ -262,23 +244,59 @@ bool audio_play(int idx) {
         diag_stage(DIAG_OUTPUT_ERROR);
         return false;
     }
+    s_timeout_ms = static_cast<uint32_t>(
+        (static_cast<uint64_t>(play_end - play_start) * 1000u) / RATE) + 400u;
     diag_stage(DIAG_AMP_ENABLE);
     digitalWrite(PIN_AMP_EN, HIGH);
-    delay(20);
-    diag_stage(DIAG_PLAYING);
-    s_playing = true;
-    if (timer_start(TIMER_GROUP, TIMER_INDEX) != ESP_OK) {
-        audio_mute();
-        diag_stage(DIAG_OUTPUT_ERROR);
-        return false;
+    s_state = PlayState::Warmup;
+    s_state_ms = millis();
+    return true;
+}
+
+void audio_tick() {
+    if (s_state == PlayState::Idle) return;
+    const uint32_t now = millis();
+    if (s_state == PlayState::Warmup) {
+        // NS4150B 配合 Bypass=1uF 启动建立约 35–45 ms；等稳态解锁再出首音，防止吞短词开头。
+        if (now - s_state_ms < 45u) return;
+        diag_stage(DIAG_PLAYING);
+        s_playing = true;
+        if (timer_start(TIMER_GROUP, TIMER_INDEX) != ESP_OK) {
+            audio_mute();
+            diag_stage(DIAG_OUTPUT_ERROR);
+            return;
+        }
+        s_state = PlayState::Playing;
+        s_state_ms = now;
+        return;
     }
-    const uint32_t started = millis();
-    const uint32_t timeout = static_cast<uint32_t>(
-        (static_cast<uint64_t>(play_end - play_start) * 1000u) / RATE) + 400u;
-    while (s_playing && millis() - started < timeout) delay(5);
-    const bool completed = !s_playing;
-    audio_mute();
-    if (completed) diag_play_done();
-    else diag_stage(DIAG_OUTPUT_ERROR);
-    return completed;
+    if (s_state == PlayState::Playing) {
+        if (!s_playing) {
+            timer_pause(TIMER_GROUP, TIMER_INDEX);
+            sigmadelta_set_duty(CHANNEL, 0);
+            s_state = PlayState::Tail;
+            s_state_ms = now;
+            return;
+        }
+        if (now - s_state_ms >= s_timeout_ms) {
+            audio_mute();
+            diag_stage(DIAG_OUTPUT_ERROR);
+        }
+        return;
+    }
+    // PlayState::Tail：让 RC 与喇叭完整吐完尾音再关功放，防止吞尾音。
+    if (now - s_state_ms >= 15u) {
+        audio_mute();
+        s_last_ok = true;
+        diag_play_done();
+    }
+}
+
+bool audio_play(int idx) {
+    if (!audio_start(idx)) return false;
+    while (audio_busy()) {
+        audio_tick();
+        delay(5);
+    }
+    return s_last_ok;
 }

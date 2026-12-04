@@ -22,7 +22,7 @@ static bool s_spi = false;
 static bool s_invert = false;
 static bool s_lpm = false;
 static uint32_t s_flush_ms = 0;
-static constexpr uint32_t kLpmDelayMs = 150;
+static constexpr uint32_t kLpmDelayMs = 600;   // 切词后保持 HPM 600ms，让液晶完全翻透清干净残影再进 LPM
 static uint8_t s_mode = 0;
 
 static void signals_low() {
@@ -226,7 +226,8 @@ void st7305_text(int x, int y, const char *s, int scale, bool black) {
 void st7305_flush() {
     if (!s_on) return;
     if (s_lpm) {
-        cmd(0x38);  // 切回 HPM 高速刷新
+        cmd(0x38);  // 切回 HPM 高速刷新，稍等振荡器与升压稳定再写显存
+        delay(5);
         s_lpm = false;
     }
     static const uint8_t col[] = {0x19, 0x23};

@@ -8,7 +8,7 @@ static const esp_partition_t *g_dict = nullptr, *g_books = nullptr, *g_ex = null
 static uint32_t g_data0 = 0;
 static int g_n = 0;
 static uint32_t g_crc = 0;
-static uint8_t g_buf[2048];
+static uint8_t g_buf[4096];
 
 // 书目录
 static constexpr int kMaxBooks = 24;
@@ -16,6 +16,7 @@ struct Book {
     char tag[8];
     char name[25];
     uint8_t lang;
+    bool has_audio;
     uint32_t count;
     uint32_t off;      // 词号数组在 books 分区里的偏移
 };
@@ -70,12 +71,32 @@ bool db_open() {
         memcpy(g_bk[i].name, rec + 8, 24);
         g_bk[i].name[24] = 0;
         g_bk[i].lang = rec[32];
+        g_bk[i].has_audio = false;
         g_bk[i].count = rd32(rec + 36);
         g_bk[i].off = arr;
         if (g_bk[i].count > (g_books->size - arr) / sizeof(uint32_t)) return false;
         arr += 4 * g_bk[i].count;
     }
     g_nbooks = nbooks;
+    // 扫描读音区目录，标记哪些词书自带读音包（供选书界面显示）。
+    if (g_audio) {
+        uint8_t h[16];
+        if (esp_partition_read(g_audio, 0, h, 16) == ESP_OK && memcmp(h, "WCAD", 4) == 0) {
+            const int na = h[5];
+            if (16u + 24u * (uint32_t)na <= g_audio->size) {
+                for (int k = 0; k < na; ++k) {
+                    uint8_t r[24];
+                    if (esp_partition_read(g_audio, 16 + 24 * k, r, 24) != ESP_OK) break;
+                    char t[8] = {0};
+                    memcpy(t, r, 7);
+                    const uint32_t wcnt = rd32(r + 16);
+                    for (int i = 0; i < g_nbooks; ++i) {
+                        if (strcmp(g_bk[i].tag, t) == 0 && g_bk[i].count == wcnt) g_bk[i].has_audio = true;
+                    }
+                }
+            }
+        }
+    }
     return book_select(0);
 }
 
@@ -83,6 +104,7 @@ int books_count() { return g_nbooks; }
 const char *book_tag(int i) { return (i >= 0 && i < g_nbooks) ? g_bk[i].tag : ""; }
 const char *book_name(int i) { return (i >= 0 && i < g_nbooks) ? g_bk[i].name : ""; }
 int book_words(int i) { return (i >= 0 && i < g_nbooks) ? (int)g_bk[i].count : 0; }
+bool book_has_audio(int i) { return (i >= 0 && i < g_nbooks) ? g_bk[i].has_audio : false; }
 int book_current() { return g_cur >= 0 ? g_cur : 0; }
 
 // 找当前书对应的读音包：读音分区开头是目录，每条 24 字节：tag8 | off u32 | len u32 | words u32 | rsv
@@ -150,14 +172,18 @@ bool pack_ready() { return g_pack_ok; }
 
 unsigned dict_count() { return g_n > 0 ? static_cast<unsigned>(g_n) : 0; }
 
-int book_read_words(int start, uint32_t *out, int count) {
-    if (!g_books || !out || count <= 0 || g_cur < 0 || g_cur >= g_nbooks) return 0;
-    const int total = (int)g_bk[g_cur].count;
+int book_read_words_for(int book, int start, uint32_t *out, int count) {
+    if (!g_books || !out || count <= 0 || book < 0 || book >= g_nbooks) return 0;
+    const int total = (int)g_bk[book].count;
     if (start < 0 || start >= total) return 0;
     const int n = (total - start) < count ? (total - start) : count;
-    if (esp_partition_read(g_books, g_bk[g_cur].off + (uint32_t)start * sizeof(uint32_t),
+    if (esp_partition_read(g_books, g_bk[book].off + (uint32_t)start * sizeof(uint32_t),
                            out, (size_t)n * sizeof(uint32_t)) != ESP_OK) return 0;
     return n;
+}
+
+int book_read_words(int start, uint32_t *out, int count) {
+    return book_read_words_for(g_cur, start, out, count);
 }
 
 uint32_t dict_index(int i) {

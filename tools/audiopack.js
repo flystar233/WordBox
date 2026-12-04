@@ -51,6 +51,17 @@ function oggRead(buf) {   // → { head: OpusHead 包, pkts: 音频包 }
   }
   return { head: pkts[0], pkts: pkts.slice(2) };
 }
+// RFC 6716 TOC 字节 → 单个 Opus 包在 48kHz 下的采样数（支持 2.5～60ms 单帧或多帧包）
+function opusPacketSamples48k(pkt) {
+  if (!pkt || !pkt.length) return 0;
+  const toc = pkt[0], cfg = toc >> 3, code = toc & 3;
+  let frame;
+  if (cfg < 12) frame = [480, 960, 1920, 2880][cfg & 3];
+  else if (cfg < 16) frame = [480, 960][cfg & 1];
+  else frame = [120, 240, 480, 960][cfg & 3];
+  const nframes = code === 0 ? 1 : (code === 1 || code === 2) ? 2 : (pkt.length > 1 ? (pkt[1] & 0x3f) : 1);
+  return frame * nframes;
+}
 function oggWrite(head, pkts) {   // 校验用：把裸包重新封成 Ogg Opus，一包一页
   const pages = []; let seq = 0, gran = 0n;
   const page = (data, type, g) => {
@@ -62,27 +73,32 @@ function oggWrite(head, pkts) {   // 校验用：把裸包重新封成 Ogg Opus�
   };
   const tags = Buffer.concat([Buffer.from('OpusTags', 'latin1'), Buffer.from([4, 0, 0, 0]), Buffer.from('wcau', 'latin1'), Buffer.alloc(4)]);
   page(head, 2, 0n); page(tags, 0, 0n);
-  pkts.forEach((p, i) => { gran += 2880n; page(p, i === pkts.length - 1 ? 4 : 0, gran + BigInt(head.readUInt16LE(10))); });   // 60ms = 2880 个 48kHz 采样
+  pkts.forEach((p, i) => { gran += BigInt(opusPacketSamples48k(p)); page(p, i === pkts.length - 1 ? 4 : 0, gran + BigInt(head.readUInt16LE(10))); });
   return Buffer.concat(pages);
 }
 
 // ---------- 打包 ----------
 const words = book.words.map(i => dict[i]);
 const blobs = [], missing = [];
-let preSkip = null, maxPkt = 0;
+let preSkip = null, frameMs = 60, maxPkt = 0, maxBlob = 0;
 for (const e of words) {
   const data = opus(voice, keyOf(textOf(e)));
   if (!data) { blobs.push(Buffer.alloc(0)); missing.push(e.w); continue; }
   const { head, pkts } = oggRead(data);
   const ps = Math.round(head.readUInt16LE(10) / 3);   // OpusHead 里的 pre-skip 是 48kHz 采样数，换成 16kHz
-  if (preSkip === null) preSkip = ps; else if (ps !== preSkip) throw new Error('pre-skip 不一致：' + e.w);
+  if (preSkip === null) {
+    preSkip = ps;
+    if (pkts.length) frameMs = Math.round(opusPacketSamples48k(pkts[0]) / 48);
+  } else if (ps !== preSkip) throw new Error('pre-skip 不一致：' + e.w);
   for (const p of pkts) { if (p.length > 255) throw new Error('包超过 255 字节：' + e.w); maxPkt = Math.max(maxPkt, p.length); }
-  blobs.push(Buffer.concat(pkts.flatMap(p => [Buffer.from([p.length]), p])));
+  const blob = Buffer.concat(pkts.flatMap(p => [Buffer.from([p.length]), p]));
+  maxBlob = Math.max(maxBlob, blob.length);
+  blobs.push(blob);
 }
 const n = words.length;
 const ids = Buffer.alloc(n * 2); book.words.forEach((id, i) => ids.writeUInt16LE(id, i * 2));
 const head = Buffer.alloc(20);
-head.write('WCAU', 0, 'latin1'); head[4] = 1; head[5] = LANG[1]; head[6] = 60;
+head.write('WCAU', 0, 'latin1'); head[4] = 1; head[5] = LANG[1]; head[6] = frameMs;
 head.writeUInt16LE(16000, 8); head.writeUInt16LE(preSkip || 0, 10); head.writeUInt32LE(n, 12);
 head.writeUInt32LE(require('zlib').crc32 ? require('zlib').crc32(ids) : oggCrc(ids), 16);
 const index = Buffer.alloc((n + 1) * 4);
@@ -94,7 +110,7 @@ const all = Buffer.concat([head, index, ...blobs]);
 fs.writeFileSync(file, all);
 const have = n - missing.length;
 const kb = x => (x / 1024).toFixed(0) + 'KB';
-console.log(`${book.name} ${voice}：${n} 词，有读音 ${have}，缺 ${missing.length}；文件 ${kb(all.length)}（索引 ${kb(index.length)}，数据 ${kb(off)}），最大包 ${maxPkt}B`);
+console.log(`${book.name} ${voice}：${n} 词，有读音 ${have}，缺 ${missing.length}；文件 ${kb(all.length)}（索引 ${kb(index.length)}，数据 ${kb(off)}），帧长 ${frameMs}ms，最大包 ${maxPkt}B，最大词 ${maxBlob}B`);
 if (have) console.log(`  平均每词 ${(off / have).toFixed(0)}B；整本合成完估计 ${(((off / have) * n + index.length + 20) / 1048576).toFixed(2)}MB`);
 console.log('  输出 ' + path.relative(root, file));
 
@@ -113,9 +129,10 @@ if (flags.includes('--check')) {
     for (let q = 0; q < blob.length;) { pkts.push(blob.subarray(q + 1, q + 1 + blob[q])); q += 1 + blob[q]; }
     fs.writeFileSync(tmpSrc, src);
     fs.writeFileSync(tmp, oggWrite(oggRead(src).head, pkts));
-    // 原文件 Ogg 最后一页记了实际采样数，解码时裁掉最后一帧的填充；裸包没有这个信息，会多出不到一帧（≤ 60ms，本来就是留的静音）
+    // 原文件 Ogg 最后一页记了实际采样数，解码时裁掉最后一帧的填充；裸包没有这个信息，会多出不到一帧的静音
     const a = decode(tmpSrc), b = decode(tmp), tail = (b.length - a.length) / 2;
-    if (b.subarray(0, a.length).equals(a) && tail >= 0 && tail < 2880) { ok++; maxTail = Math.max(maxTail, tail); }
+    const maxPad = pkts.length ? opusPacketSamples48k(pkts[pkts.length - 1]) : 2880;
+    if (b.subarray(0, a.length).equals(a) && tail >= 0 && tail < maxPad) { ok++; maxTail = Math.max(maxTail, tail); }
     else { bad++; console.log(`  ${e.w}：解码结果不一样（${a.length} / ${b.length} 字节）`); }
   });
   console.log(`  校验：${ok} 个词从包里解出来和原文件一样（末尾最多多出 ${(maxTail / 48).toFixed(0)}ms 填充）${bad ? `，${bad} 个不一样` : ''}`);

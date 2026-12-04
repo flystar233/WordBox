@@ -103,20 +103,30 @@ class VoiceVox:
         return x, sr, used
 
 def tidy(x, sr):
-    """去首尾静音（低于峰值 -40dB 的 10ms 帧），前后各留 60ms，两端 10ms 淡入淡出，峰值统一到 -1dBFS，24k → 16k"""
+    """去直流 + 去首尾静音（-44dB 5ms 窗，前后留 25ms 护边）+ RMS 响度均衡(-14dBFS)与软限幅(-1dBFS) + 6ms 淡入淡出 + 24k→16k"""
     x = x.astype(np.float32)
+    if len(x) == 0:
+        return x
+    x = x - np.mean(x)
     peak = np.max(np.abs(x)) or 1.0
-    f = int(sr * 0.01)
+    f = max(1, int(sr * 0.005))
     n = len(x) // f
-    rms = np.sqrt(np.mean(x[:n * f].reshape(n, f) ** 2, axis=1))
-    on = np.where(rms > peak * 10 ** (-40 / 20))[0]
-    if len(on):
-        x = x[max(0, on[0] * f - int(sr * 0.06)):min(len(x), (on[-1] + 1) * f + int(sr * 0.06))]
-    fade = min(int(sr * 0.01), len(x) // 2)
-    ramp = np.linspace(0, 1, fade, dtype=np.float32)
-    x[:fade] *= ramp
-    x[len(x) - fade:] *= ramp[::-1]
-    x = x / (np.max(np.abs(x)) or 1.0) * 10 ** (-1 / 20)
+    if n > 0:
+        rms = np.sqrt(np.mean(x[:n * f].reshape(n, f) ** 2, axis=1))
+        on = np.where(rms > peak * 10 ** (-44 / 20))[0]
+        if len(on):
+            x = x[max(0, on[0] * f - int(sr * 0.025)):min(len(x), (on[-1] + 1) * f + int(sr * 0.025))]
+    # RMS 响度统一到 -14 dBFS（上限 +12 dB），再用 tanh 软限幅到 -1 dBFS，避免单点爆破音把整词拉轻
+    active_rms = float(np.sqrt(np.mean(x ** 2))) or 1e-6
+    gain = min(10 ** (-14 / 20) / active_rms, 10 ** (12 / 20))
+    x = x * gain
+    limit = 10 ** (-1 / 20)
+    x = limit * np.tanh(x / limit)
+    fade = min(int(sr * 0.006), len(x) // 2)
+    if fade > 0:
+        ramp = np.linspace(0, 1, fade, dtype=np.float32)
+        x[:fade] *= ramp
+        x[len(x) - fade:] *= ramp[::-1]
     return resample_poly(x, 2, 3).astype(np.float32) if sr == 24000 else x
 
 def main():
@@ -206,8 +216,8 @@ def main():
             buf = io.BytesIO()
             sf.write(buf, tidy(samples, sr), 16000, subtype='PCM_16', format='WAV')
             dst = os.path.join(out, key_of(lang, text) + '.opus')
-            subprocess.run([a.ffmpeg, '-y', '-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0', '-c:a', 'libopus', '-b:a', '12k',
-                            '-application', 'voip', '-frame_duration', '60', '-ac', '1', dst + '.tmp.opus'],
+            subprocess.run([a.ffmpeg, '-y', '-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0', '-c:a', 'libopus', '-b:a', '20k',
+                            '-application', 'lowdelay', '-frame_duration', '40', '-ac', '1', dst + '.tmp.opus'],
                            input=buf.getvalue(), check=True)
             os.replace(dst + '.tmp.opus', dst)   # 写完再改名，中途断了不会留下半个文件
         except Exception as ex:

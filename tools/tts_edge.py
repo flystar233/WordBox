@@ -53,16 +53,18 @@ def words_of_book(tag, lang='en'):
     return out
 
 
-async def synth_one(text, voice, rate, out_dir, sem, done, total, lang='en', reading='', ffmpeg=FFMPEG_DEFAULT):
+async def synth_one(text, voice, rate, out_dir, sem, done, total, lang='en', reading='', ffmpeg=FFMPEG_DEFAULT,
+                    bitrate='20k', application='lowdelay', frame_duration='40', speak_text=None):
     key = key_of('ja', reading) if lang == 'ja' else key_of('en-us', text)   # 和 audiopack.js 的 readingOf(e) || e.w 对齐
     dst = os.path.join(out_dir, key + '.opus')
     if os.path.exists(dst):
         done[0] += 1
         return
+    spoken = speak_text or text
     async with sem:
         try:
             mp3 = b''
-            async for chunk in edge_tts.Communicate(text, voice, rate=rate).stream():
+            async for chunk in edge_tts.Communicate(spoken, voice, rate=rate).stream():
                 if chunk['type'] == 'audio':
                     mp3 += chunk['data']
             if not mp3:
@@ -75,7 +77,7 @@ async def synth_one(text, voice, rate, out_dir, sem, done, total, lang='en', rea
             buf = io.BytesIO()
             sf.write(buf, y, 16000, subtype='PCM_16', format='WAV')
             subprocess.run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0', '-c:a', 'libopus',
-                            '-b:a', '12k', '-application', 'voip', '-frame_duration', '60', '-ac', '1',
+                            '-b:a', bitrate, '-application', application, '-frame_duration', str(frame_duration), '-ac', '1',
                             dst + '.tmp.opus'], input=buf.getvalue(), check=True)
             os.replace(dst + '.tmp.opus', dst)
         except Exception as e:
@@ -98,10 +100,13 @@ async def main():
     ap.add_argument('--voice', default='en-US-AvaNeural')
     ap.add_argument('--lang', default='en', choices=['en', 'ja'])
     ap.add_argument('--rate', default='-10%', help='语速，如 -10% / -15%')
+    ap.add_argument('--bitrate', default='20k', help='Opus 码率（默认 20k）')
+    ap.add_argument('--application', default='lowdelay', choices=['voip', 'audio', 'lowdelay'], help='Opus 编码模式（默认 lowdelay/CELT）')
+    ap.add_argument('--frame-duration', default='40', help='Opus 包长 ms（默认 40）')
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--concurrency', type=int, default=6)
     ap.add_argument('--ffmpeg', default=FFMPEG_DEFAULT)
-    ap.add_argument('--output-dir', help='输出目录；不同语速建议使用独立目录')
+    ap.add_argument('--output-dir', help='输出目录；不同语速/编码建议使用独立目录')
     a = ap.parse_args()
     if a.concurrency < 1:
         ap.error('--concurrency 必须大于 0')
@@ -138,12 +143,28 @@ async def main():
     label = '全部英语词书' if a.all_english else '全部日语词书' if a.all_japanese else a.book
     print(f'{label} {a.voice}（{a.rate}）：{len(words)} 词 → {out_dir}')
 
+    # 念错的词可写在 data/audio/override.txt（一行「词=念法」），键仍按原词/原读音算
+    override = {}
+    ovp = os.path.join(ROOT, 'data', 'audio', 'override.txt')
+    if os.path.exists(ovp):
+        with open(ovp, encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith('#') or '=' not in line:
+                    continue
+                k_, v_ = line.split('=', 1)
+                override[k_.strip().lower()] = v_.strip()
+
     sem = asyncio.Semaphore(a.concurrency)
     done = [0, 0]
     if a.lang == 'ja':
-        await asyncio.gather(*(synth_one(w, a.voice, a.rate, out_dir, sem, done, len(words), 'ja', r, ffmpeg=a.ffmpeg) for w, r in words))
+        await asyncio.gather(*(synth_one(w, a.voice, a.rate, out_dir, sem, done, len(words), 'ja', r,
+                                         ffmpeg=a.ffmpeg, bitrate=a.bitrate, application=a.application,
+                                         frame_duration=a.frame_duration, speak_text=override.get(w.lower())) for w, r in words))
     else:
-        await asyncio.gather(*(synth_one(w, a.voice, a.rate, out_dir, sem, done, len(words), ffmpeg=a.ffmpeg) for w in words))
+        await asyncio.gather(*(synth_one(w, a.voice, a.rate, out_dir, sem, done, len(words),
+                                         ffmpeg=a.ffmpeg, bitrate=a.bitrate, application=a.application,
+                                         frame_duration=a.frame_duration, speak_text=override.get(w.lower())) for w in words))
     print(f'共处理 {done[0]}，失败 {done[1]}')
     if done[1]:
         raise SystemExit(1)

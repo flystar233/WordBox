@@ -16,4 +16,7 @@ const Round &round();
 uint8_t state(unsigned word); // 0 未见，1 已掌握，2 待重练，3 下轮巩固
 bool begin(const Round &next);
 bool grade(unsigned word, bool remembered);
+bool can_undo();
+bool undo();
+void clear_undo();
 }

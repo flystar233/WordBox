@@ -10,12 +10,14 @@ uint32_t db_crc();
 unsigned dict_count();
 uint32_t dict_index(int i);
 int book_read_words(int start, uint32_t *out, int count);
+int book_read_words_for(int book, int start, uint32_t *out, int count);
 
 // 书
 int books_count();
 const char *book_tag(int i);
 const char *book_name(int i);
 int book_words(int i);
+bool book_has_audio(int i);
 bool book_select(int i);
 int book_current();
 
