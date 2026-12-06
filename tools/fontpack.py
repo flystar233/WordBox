@@ -21,8 +21,55 @@ OUT = os.path.join(ROOT, 'firmware', 'mvp', 'src')
 FONT_CJK = r'C:\Windows\Fonts\msyh.ttc'      # 微软雅黑（常规）
 FONT_LAT = r'C:\Windows\Fonts\msyhbd.ttc'    # 微软雅黑 粗（英文单词用）
 FONT_LATIN_IPA = r'C:\Windows\Fonts\segoeui.ttf'   # Segoe UI，IPA 覆盖好
+
+# 日语主字体、中文兜底字体（都是 SIL OFL 1.1，可随固件分发）
+# 注意：Zen Maru Gothic 只有日文字形，简体中文特有的字（词/书/设/单/动/读/关…）一个都没有，
+# 词库 5298 个非 ASCII 字符里它只覆盖 3572 个。所以必须按字符逐个回退到中文字体，
+# 不能整页/整字段切换——例句里中日文是混在一起的。
+FONT_JP = os.path.join(ROOT, 'data', 'src', 'fonts', 'zen-maru-gothic', 'ZenMaruGothic-Medium.ttf')
+FONT_CN = os.path.join(ROOT, 'data', 'src', 'fonts', 'resource-han-rounded-cn', 'ResourceHanRoundedCN-Normal.ttf')
+FONT_JP_BOLD = os.path.join(ROOT, 'data', 'src', 'fonts', 'zen-maru-gothic', 'ZenMaruGothic-Bold.ttf')
+FONT_CN_BOLD = os.path.join(ROOT, 'data', 'src', 'fonts', 'resource-han-rounded-cn', 'ResourceHanRoundedCN-Bold.ttf')
+# 释义正文用的字重：14px 太小时 Bold 偏重，Medium 更耐看
+FONT_JP_BODY = os.path.join(ROOT, 'data', 'src', 'fonts', 'zen-maru-gothic', 'ZenMaruGothic-Medium.ttf')
+FONT_CN_BODY = os.path.join(ROOT, 'data', 'src', 'fonts', 'resource-han-rounded-cn', 'ResourceHanRoundedCN-Medium.ttf')
+
 MVP_OUT = os.path.join(ROOT, 'firmware', 'mvp', '.pio', 'local')
 UI_CHARS = '词书设置单自动读音开关音量深睡分钟无操作当前上下选择菜单确认长按返回无法打开不可用例句释义译文未安装包学习先回想词义揭晓记得忘了保存失败请重试本轮开始没有新词或浏览一已熟跳过详解中键复习撤销重听'
+
+
+class FontChain:
+    """按字符逐个选字体：先问主字体有没有这个字形，没有就往后找。
+    Zen Maru 缺简体中文，RHR CN 全都有，所以链尾放 RHR 能保证不漏字。"""
+
+    def __init__(self, fonts):
+        self.fonts = list(fonts)
+
+    def _pick(self, ch):
+        for f in self.fonts:
+            b = f.getbbox(ch, anchor='ls')
+            if b is not None and b[2] > b[0] and b[3] > b[1]:
+                return f
+        return None
+
+    def getbbox(self, ch, anchor='ls'):
+        f = self._pick(ch)
+        return f.getbbox(ch, anchor=anchor) if f else (0, 0, 0, 0)
+
+    def getlength(self, ch):
+        f = self._pick(ch) or self.fonts[-1]
+        return f.getlength(ch)
+
+    def draw(self, draw, xy, ch, fill, anchor):
+        f = self._pick(ch) or self.fonts[-1]
+        draw.text(xy, ch, font=f, fill=fill, anchor=anchor)
+
+
+def make_body(noto, jp_path, cn_path, size):
+    """正文/词头字体。指定 --noto 时用它；否则用 Zen Maru（日语）+ RHR CN（兜底）的字体链。"""
+    if noto:
+        return ImageFont.truetype(noto, size)
+    return FontChain([ImageFont.truetype(jp_path, size), ImageFont.truetype(cn_path, size)])
 
 
 def glyph(font, ch):
@@ -32,7 +79,11 @@ def glyph(font, ch):
     x0, y0, x1, y1 = bbox
     w, h = x1 - x0, y1 - y0
     img = Image.new('1', (w, h), 0)
-    ImageDraw.Draw(img).text((-x0, -y0), ch, font=font, fill=1, anchor='ls')
+    drawer = ImageDraw.Draw(img)
+    if isinstance(font, FontChain):
+        font.draw(drawer, (-x0, -y0), ch, 1, 'ls')
+    else:
+        drawer.text((-x0, -y0), ch, font=font, fill=1, anchor='ls')
     adv = int(round(font.getlength(ch)))
     return dict(cp=ord(ch), w=w, h=h, xoff=x0, yoff=y0, adv=adv, bits=img.tobytes())
 
@@ -93,7 +144,11 @@ def main():
     ap.add_argument('--mvp', '--examples', dest='mvp', action='store_true', help='生成 MVP 所需的全部本地字库')
     ap.add_argument('--inter', help='可选：Inter 可变字体 TTF，用于英文词头和预览标题')
     ap.add_argument('--fusion-bdf', help='可选：Fusion Pixel 12 px 简体中文比例宽 BDF')
-    ap.add_argument('--noto', default=FONT_CJK, help='正文与词头的中日文字体，默认微软雅黑')
+    ap.add_argument('--noto', default=None, help='正文与词头的中日文字体（指定后不再用 --jp/--cn 字体链）')
+    ap.add_argument('--jp', default=FONT_JP, help='日文字体（Zen Maru Gothic），只出日文字形')
+    ap.add_argument('--cn', default=FONT_CN, help='中文兜底字体（Resource Han Rounded CN），必须全覆盖')
+    ap.add_argument('--jp-bold', default=FONT_JP_BODY, help='释义正文字的日文字体（默认 Medium）')
+    ap.add_argument('--cn-bold', default=FONT_CN_BODY, help='释义正文字的中文字体（默认 Medium）')
     ap.add_argument('--ipa-font', default=FONT_LATIN_IPA, help='音标字体，默认 Segoe UI')
     ap.add_argument('--output', default=MVP_OUT, help='MVP 字库输出目录')
     a = ap.parse_args()
@@ -110,11 +165,20 @@ def main():
         ascii_chars = {chr(c) for c in range(0x21, 0x7f)}
         chars = {c for c in chars | ascii_chars if 0x20 < ord(c) <= 0xFFFF}
         body = bdf_glyphs(a.fusion_bdf, chars) if a.fusion_bdf else {}
-        fallback = ImageFont.truetype(a.noto, 12)
+        fallback = make_body(a.noto, a.jp, a.cn, 12)
         for c in chars - body.keys():
             if g := glyph(fallback, c):
                 body[c] = g
-        emit('font_examples.h', list(body.values()), 12, '正文和界面', out)
+        emit('font_examples.h', list(body.values()), 12, '正文和界面（Zen Maru + RHR CN）', out)
+
+        # 释义正文单独一套 14px：圆体在 12px/1bpp 下笔画会糊成一片，放大到 14px 才分开。
+        # 字重用 Medium——14px 下 Bold 在墨水屏上偏黑。界面其它文字仍用上面 12px 的那套。
+        big = bdf_glyphs(a.fusion_bdf, chars) if a.fusion_bdf else {}
+        body_font = make_body(a.noto, a.jp_bold, a.cn_bold, 14)
+        for c in chars - big.keys():
+            if g := glyph(body_font, c):
+                big[c] = g
+        emit('font_body.h', list(big.values()), 14, '释义正文（14px Medium）', out)
 
         # 日文读音也使用音标行。中日文字用正文字体，拉丁字母和 IPA 用 Segoe UI。
         ipa = ImageFont.truetype(a.ipa_font, 12)
@@ -124,7 +188,7 @@ def main():
             headwords = {c for c in f.read() if 0x20 < ord(c) <= 0xFFFF}
         headwords |= ascii_chars
         for size in (20, 26, 32, 40):
-            title = ImageFont.truetype(a.noto, size)
+            title = make_body(a.noto, a.jp, a.cn, size)
             latin = title
             if a.inter:
                 latin = ImageFont.truetype(a.inter, size)

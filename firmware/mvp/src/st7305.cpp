@@ -23,6 +23,10 @@ static bool s_invert = false;
 static bool s_lpm = false;
 static uint32_t s_flush_ms = 0;
 static constexpr uint32_t kLpmDelayMs = 600;   // 切词后保持 HPM 600ms，让液晶完全翻透清干净残影再进 LPM
+// 0xBB：LPM 帧率。0x4F 偏慢，换页后要好几帧才收敛，能看到浅色拖影；调高缩短收敛时间。
+#ifndef WC_LPM_RATE
+#define WC_LPM_RATE 0x6F
+#endif
 static uint8_t s_mode = 0;
 
 static void signals_low() {
@@ -87,7 +91,7 @@ static void init_panel() {
     cmd(0x38);
     cmd(0x29);
     cmd(0x20);
-    cmd(0xBB, {0x4F});
+    cmd(0xBB, {WC_LPM_RATE});
     cmd(0x38);
     delay(300);
     cmd(0xC1, {0x3C, 0x3E, 0x3C, 0x3C});
@@ -109,10 +113,23 @@ bool st7305_inverted() { return s_invert; }
 bool st7305_on() {
     if (s_on) return true;
 
+    // 解除 RTC 域里的 GPIO 锁存，再给屏上电。
+    // 入睡时 deep_sleep_now() 调过 gpio_hold_en(PIN_LCD_PWR) + gpio_deep_sleep_hold_en()，
+    // 把屏幕电源脚锁在"断电"电平（高）。烧录走的是 USB-JTAG 复位，**不清 RTC 域**，
+    // 锁存会残留到烧录后的第一次启动：此时 digitalWrite(LOW) 不生效，屏幕一直没电 → 全黑无内容。
+    // 按 reset 键走 EN 脚，会把 RTC 域一起复位，所以"按一下 reset 就好了"。
+    // 这里在驱动内部自己做一遍解除，不依赖调用方，任何启动路径都安全。
+    gpio_deep_sleep_hold_dis();
+    gpio_hold_dis((gpio_num_t)PIN_LCD_PWR);
+    gpio_hold_dis((gpio_num_t)PIN_AMP_EN);
+
     signals_low();
     pinMode(PIN_LCD_PWR, OUTPUT);
+    // 先保证彻底断电一小会儿，再上电：让屏内部电荷泵和复位电路回到确定状态。
+    digitalWrite(PIN_LCD_PWR, HIGH);
+    delay(30);
     digitalWrite(PIN_LCD_PWR, LOW);
-    delay(20);
+    delay(50);
 
     pinMode(PIN_LCD_CS, OUTPUT);
     pinMode(PIN_LCD_DC, OUTPUT);
@@ -225,15 +242,14 @@ void st7305_text(int x, int y, const char *s, int scale, bool black) {
 
 void st7305_flush() {
     if (!s_on) return;
-    if (s_lpm) {
-        cmd(0x38);  // 切回 HPM 高速刷新，稍等振荡器与升压稳定再写显存
-        delay(5);
-        s_lpm = false;
-    }
+    // LPM(0x39) 下直接写显存是可靠的，不必先切回 HPM：切模式时内部升压要重建，
+    // 画面会整体发灰一下，这是之前“按键先灰后亮”的来源。实测直接写没有丢数据。
     static const uint8_t col[] = {0x19, 0x23};
     static const uint8_t row[] = {0x00, 0x7C};
     wr(0x2A, col, 2);
     wr(0x2B, row, 2);
+    // 试过“先写整帧背景色再写内容”清残影：残影确实消失，但 LPM 帧率低，白帧必须
+    // 被完整扫描一次才会被覆盖，换页时会明显一闪。权衡后选择不闪、接受轻微拖影。
     wr(0x2C, fb, sizeof fb);
     s_flush_ms = millis();
 }

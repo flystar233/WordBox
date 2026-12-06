@@ -29,6 +29,7 @@ constexpr uint32_t kAudioSector = 4096u;
 constexpr uint32_t kEraseBlock = 65536u;        // W25Q128 64 KiB 块擦除比 4 KiB 扇区擦快 5 倍以上
 constexpr uint32_t kRxBufSize = 16384u;         // 16 KiB 流式接收缓冲，匹配 mbedTLS record 尺寸
 constexpr uint32_t kPackOffset = 0x1000u;       // 第 0 扇区放 WCAD 目录头，第 1 扇区起放 WCAU 包体
+constexpr uint32_t kMaxPacks = 24;              // 目录容量：16 + 24*24 = 592 B，一个扇区放得下
 
 uint32_t rd32(const uint8_t *p) {
     return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
@@ -112,6 +113,74 @@ bool read_exact(WiFiClient *stream, uint8_t *dst, size_t want, CancelFn should_c
         if (!stream->connected() && stream->available() <= 0) return false;
         if (millis() - last_rx >= timeout_ms) return false;
         delay(4);
+    }
+    return true;
+}
+
+struct PackRef {
+    char tag[8];
+    uint32_t off, len, words;
+};
+
+constexpr uint32_t align_up(uint32_t v, uint32_t a) { return (v + a - 1u) & ~(a - 1u); }
+
+// 读现有 WCAD 目录。旧目录损坏或条目越界时按“没有”处理，不会让后续擦写越界。
+int read_dir(const esp_partition_t *part, PackRef *refs) {
+    uint8_t h[16];
+    if (esp_partition_read(part, 0, h, sizeof h) != ESP_OK || memcmp(h, "WCAD", 4) != 0) return 0;
+    const int n = h[5];
+    if (n <= 0 || n > static_cast<int>(kMaxPacks)) return 0;
+    if (16u + 24u * static_cast<uint32_t>(n) > part->size) return 0;
+    uint8_t r[24];
+    int m = 0;
+    for (int i = 0; i < n; ++i) {
+        if (esp_partition_read(part, 16 + 24 * i, r, sizeof r) != ESP_OK) break;
+        PackRef p{};
+        memcpy(p.tag, r, 7);
+        p.tag[7] = 0;
+        p.off = rd32(r + 8);
+        p.len = rd32(r + 12);
+        p.words = rd32(r + 16);
+        if (p.off < kPackOffset || p.len < 24 || p.off > part->size || p.len > part->size - p.off) continue;
+        refs[m++] = p;
+    }
+    return m;
+}
+
+bool write_dir(const esp_partition_t *part, const PackRef *refs, int n) {
+    uint8_t dir[16 + 24 * kMaxPacks] = {};
+    memcpy(dir, "WCAD", 4);
+    dir[4] = 1;
+    dir[5] = static_cast<uint8_t>(n);
+    for (int i = 0; i < n; ++i) {
+        uint8_t *r = dir + 16 + 24 * i;
+        strncpy(reinterpret_cast<char *>(r), refs[i].tag, 7);
+        wr32(r + 8, refs[i].off);
+        wr32(r + 12, refs[i].len);
+        wr32(r + 16, refs[i].words);
+    }
+    // 目录只有一个扇区，最后一步擦写；在此之前旧目录一直可用。
+    if (esp_partition_erase_range(part, 0, kAudioSector) != ESP_OK) return false;
+    return esp_partition_write(part, 0, dir, sizeof dir) == ESP_OK;
+}
+
+// 按 64 KiB 块优先的方式擦除 [from, to)，from/to 都对齐到 4 KiB 扇区。
+bool erase_range(const esp_partition_t *part, uint32_t from, uint32_t to, CancelFn cancel) {
+    from &= ~(kAudioSector - 1u);
+    to = align_up(to, kAudioSector);
+    if (to > part->size) to = part->size;
+    while (from < to) {
+        if (cancel && cancel()) return false;
+        uint32_t step = to - from;
+        const uint32_t rem = from & (kEraseBlock - 1u);
+        if (rem) {
+            const uint32_t to_align = kEraseBlock - rem;
+            if (step > to_align) step = to_align;
+        } else if (step > 4u * kEraseBlock) {
+            step = 4u * kEraseBlock;
+        }
+        if (esp_partition_erase_range(part, from, step) != ESP_OK) return false;
+        from += step;
     }
     return true;
 }
@@ -286,7 +355,6 @@ bool download_audio(const char *tag, uint8_t lang, uint32_t expected_words, Stat
         set_err(err, err_cap, "找不到读音分区");
         return false;
     }
-    const uint32_t max_len = part->size - kPackOffset;
 
     if (on_status) on_status("正在连接 Wi-Fi", cfg.ssid, 0, 0);
     WiFi.mode(WIFI_STA);
@@ -349,9 +417,10 @@ bool download_audio(const char *tag, uint8_t lang, uint32_t expected_words, Stat
         return false;
     }
 
+    // 放不下的单包在下载前就拒绝；装不下多个包时会清空旧读音后重来，不会写到分区外。
     const int content_len = http.getSize();
-    if (content_len > 0 && (content_len < 24 || static_cast<uint32_t>(content_len) > max_len)) {
-        set_err(err, err_cap, content_len < 24 ? "读音包损坏" : "超出读音分区空间");
+    if (content_len > 0 && (content_len < 24 || static_cast<uint32_t>(content_len) > part->size - kPackOffset)) {
+        set_err(err, err_cap, content_len < 24 ? "读音包损坏" : "读音包超出分区容量");
         http.end();
         return false;
     }
@@ -379,54 +448,87 @@ bool download_audio(const char *tag, uint8_t lang, uint32_t expected_words, Stat
         return false;
     }
 
-    // 校验通过后清除旧 WCAD 目录头，并按大块预擦除目标范围（触发 64 KiB Block Erase）。
-    if (esp_partition_erase_range(part, 0, kAudioSector) != ESP_OK) {
-        free(rxbuf);
-        http.end();
-        set_err(err, err_cap, "擦除分区失败");
-        return false;
+    // 其它书的读音尽量保留：能追加就追加；同名旧包原位覆盖；实在放不下才清空整个读音区。
+    const uint32_t expected_total = content_len > 0 ? static_cast<uint32_t>(content_len) : 0u;
+    PackRef refs[kMaxPacks];
+    int nrefs = read_dir(part, refs);
+    int same = -1;
+    for (int i = 0; i < nrefs; ++i) {
+        if (strncmp(refs[i].tag, tag, 7) == 0) { same = i; break; }
     }
 
-    const uint32_t expected_total = content_len > 0 ? static_cast<uint32_t>(content_len) : 0u;
-    uint32_t erased_end = kPackOffset;
+    uint32_t write_base = kPackOffset;
+    bool clear_all = false;
+    if (!expected_total) {
+        clear_all = true;                       // 长度未知（分块传输），只能整区重写
+    } else {
+        const uint32_t need = align_up(expected_total, kAudioSector);
+        // 原位覆盖只能动这本书自己的区域：擦除按 4 KiB 对齐，不能压到相邻的包。
+        bool inplace = false;
+        if (same >= 0) {
+            const uint32_t lo = align_up(refs[same].off, kAudioSector);
+            const uint32_t hi = lo + need;
+            inplace = lo >= refs[same].off && hi >= lo && hi <= part->size;
+            for (int i = 0; inplace && i < nrefs; ++i) {
+                if (i == same) continue;
+                const uint32_t o = refs[i].off;
+                if (o + refs[i].len > lo && o < hi) inplace = false;
+            }
+        }
+        if (inplace) {
+            write_base = align_up(refs[same].off, kAudioSector);
+        } else {
+            uint32_t tail = kPackOffset;
+            for (int i = 0; i < nrefs; ++i) {
+                const uint32_t end = align_up(refs[i].off + refs[i].len, kAudioSector);
+                if (end > tail) tail = end;
+            }
+            const int keep = nrefs - (same >= 0 ? 1 : 0);
+            if (keep + 1 <= static_cast<int>(kMaxPacks) && tail + need <= part->size) {
+                write_base = tail;              // 追加到末尾，其它书不动
+            } else {
+                clear_all = true;               // 真的放不下，清空旧读音腾空间
+            }
+        }
+    }
+
+    if (clear_all) {
+        write_base = kPackOffset;
+        // 先把目录清空再擦包体：中途断电最多是“没有读音”，不会指向半截数据。
+        if (nrefs && !write_dir(part, refs, 0)) {
+            free(rxbuf);
+            http.end();
+            set_err(err, err_cap, "擦除分区失败");
+            return false;
+        }
+        nrefs = 0;
+    } else if (same >= 0) {
+        // 原位覆盖前先把这本书摘出目录，中途失败只影响这一本。
+        for (int i = same; i + 1 < nrefs; ++i) refs[i] = refs[i + 1];
+        --nrefs;
+        if (!write_dir(part, refs, nrefs)) {
+            free(rxbuf);
+            http.end();
+            set_err(err, err_cap, "写入目录失败");
+            return false;
+        }
+    }
+
+    uint32_t erased_end = write_base;
     auto ensure_erased = [&](uint32_t end_off) -> bool {
         if (end_off <= erased_end) return true;
-        // 优先对齐到 64 KiB 块边界，让 Flash 走快速 64 KiB 块擦除而非逐个 4 KiB 扇区擦除。
-        uint32_t target = (end_off + kAudioSector - 1u) & ~(kAudioSector - 1u);
-        if (expected_total) {
-            const uint32_t full = (kPackOffset + expected_total + kAudioSector - 1u) & ~(kAudioSector - 1u);
-            if (target < full) target = full;
-        } else {
-            const uint32_t blk = (end_off + kEraseBlock - 1u) & ~(kEraseBlock - 1u);
-            if (blk > target) target = blk;
+        const uint32_t to = align_up(end_off, kAudioSector);
+        if (!erase_range(part, erased_end, to, should_cancel)) {
+            set_err(err, err_cap, (should_cancel && should_cancel()) ? "已取消" : "擦除分区失败");
+            return false;
         }
-        if (target > part->size) target = part->size;
-        while (erased_end < target) {
-            if (should_cancel && should_cancel()) {
-                set_err(err, err_cap, "已取消");
-                return false;
-            }
-            // 首段先对齐到 64 KiB 边界，之后按 256 KiB 分段，让 W25Q128 全程走 64 KiB 块擦除。
-            uint32_t step = target - erased_end;
-            const uint32_t rem64 = erased_end & (kEraseBlock - 1u);
-            if (rem64) {
-                const uint32_t to_align = kEraseBlock - rem64;
-                if (step > to_align) step = to_align;
-            } else if (step > 4u * kEraseBlock) {
-                step = 4u * kEraseBlock;
-            }
-            if (esp_partition_erase_range(part, erased_end, step) != ESP_OK) {
-                set_err(err, err_cap, "擦除分区失败");
-                return false;
-            }
-            erased_end += step;
-        }
+        erased_end = to;
         return true;
     };
 
     if (expected_total) {
         if (on_status) on_status("正在准备空间", tag, 0, expected_total);
-        if (!ensure_erased(kPackOffset + expected_total)) {
+        if (!ensure_erased(write_base + expected_total)) {
             free(rxbuf);
             http.end();
             return false;
@@ -440,11 +542,11 @@ bool download_audio(const char *tag, uint8_t lang, uint32_t expected_words, Stat
 
     auto flush_buf = [&]() -> bool {
         if (!buffered) return true;
-        if (written + buffered > max_len) {
+        if (written + buffered > part->size - write_base) {
             set_err(err, err_cap, "超出读音分区空间");
             return false;
         }
-        const uint32_t dst = kPackOffset + written;
+        const uint32_t dst = write_base + written;
         if (!ensure_erased(dst + static_cast<uint32_t>(buffered))) return false;
         if (esp_partition_write(part, dst, rxbuf, buffered) != ESP_OK) {
             set_err(err, err_cap, "写入 Flash 失败");
@@ -500,16 +602,14 @@ bool download_audio(const char *tag, uint8_t lang, uint32_t expected_words, Stat
     }
     if (!ok) return false;
 
-    // 全部写完后，原子写入第 0 扇区的 WCAD 目录头（单条记录，指向 0x1000）。
-    uint8_t dir[40] = {};
-    memcpy(dir, "WCAD", 4);
-    dir[4] = 1;
-    dir[5] = 1;
-    strncpy(reinterpret_cast<char *>(dir + 16), tag, 7);
-    wr32(dir + 24, kPackOffset);
-    wr32(dir + 28, written);
-    wr32(dir + 32, expected_words);
-    if (esp_partition_write(part, 0, dir, sizeof dir) != ESP_OK) {
+    // 全部写完后才把新包登记进目录；这一步失败，旧目录仍然可用。
+    PackRef &slot = refs[nrefs];
+    memset(&slot, 0, sizeof slot);
+    strncpy(slot.tag, tag, 7);
+    slot.off = write_base;
+    slot.len = written;
+    slot.words = expected_words;
+    if (!write_dir(part, refs, nrefs + 1)) {
         set_err(err, err_cap, "写入目录失败");
         return false;
     }

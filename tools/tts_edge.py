@@ -99,7 +99,7 @@ async def main():
     scope.add_argument('--words', default='')
     ap.add_argument('--voice', default='en-US-AvaNeural')
     ap.add_argument('--lang', default='en', choices=['en', 'ja'])
-    ap.add_argument('--rate', default='-10%', help='语速，如 -10% / -15%')
+    ap.add_argument('--rate', default='-10%', help='语速，如 -10%% / -15%%')   # 3.13+ argparse 要求转义 %
     ap.add_argument('--bitrate', default='20k', help='Opus 码率（默认 20k）')
     ap.add_argument('--application', default='lowdelay', choices=['voip', 'audio', 'lowdelay'], help='Opus 编码模式（默认 lowdelay/CELT）')
     ap.add_argument('--frame-duration', default='40', help='Opus 包长 ms（默认 40）')

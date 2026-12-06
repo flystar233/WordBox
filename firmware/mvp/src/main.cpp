@@ -16,6 +16,7 @@
 #include "diag.h"
 #include "st7305.h"
 #include "font12l.h"
+#include "font_body.h"
 #include "font_examples.h"
 #include "font20.h"
 #include "font26.h"
@@ -90,6 +91,40 @@ static void text_draw(int x, int ybase, const char *s, const G *g, int n, const 
     }
 }
 
+// 按字形实际包围盒取竖直范围：字体基线下沉和上伸量各不相同，写死数字会让文字偏上或偏下。
+template <typename G>
+static void text_extent(const char *s, const G *g, int n, int *top, int *bottom) {
+    int t = 0, b = 0;
+    bool any = false;
+    while (*s) {
+        const int cp = u8_next(s);
+        const G *gl = glyph_find(g, n, cp);
+        if (gl) {
+            if (!any) { t = gl->yoff; b = gl->yoff + gl->h; any = true; }
+            else {
+                if (gl->yoff < t) t = gl->yoff;
+                if (gl->yoff + gl->h > b) b = gl->yoff + gl->h;
+            }
+        }
+    }
+    *top = t;
+    *bottom = b;
+}
+
+// 在 [row_y, row_y + row_h) 里竖直居中画一行文字
+static void text_center(int x, int row_y, int row_h, const char *s, bool black) {
+    int top = 0, bottom = 0;
+    text_extent(s, font_examples_glyphs, font_examples_count, &top, &bottom);
+    const int baseline = row_y + (row_h - (bottom - top)) / 2 - top;
+    text_draw(x, baseline, s, font_examples_glyphs, font_examples_count, font_examples_bits, black);
+}
+
+static int text_w_px(const char *s) { return text_w(s, font_examples_glyphs, font_examples_count); }
+
+static void text_center_right(int right, int row_y, int row_h, const char *s, bool black) {
+    text_center(right - text_w_px(s), row_y, row_h, s, black);
+}
+
 // ---------- 词库与学习状态 ----------
 static Preferences g_prefs;
 enum class Page { Study, Examples, Settings, Books, AudioPrompt };
@@ -100,8 +135,12 @@ static char g_net_error[64] = "";
 static char g_wifi_ssid[33] = "";
 static bool g_wifi_configured = false;
 static uint32_t g_last_key_ms = 0;
-static constexpr uint32_t IDLE_SLEEP_MINUTES = 10;
-static constexpr uint32_t IDLE_SLEEP_MS = IDLE_SLEEP_MINUTES * 60000u;
+// 空闲深睡时长，可在设置页循环切换：1 / 5 / 10 / 30 / 关闭。0 表示不休眠。
+static const uint16_t kSleepMinutes[] = {1, 5, 10, 30, 0};
+static constexpr int kSleepChoices = sizeof(kSleepMinutes) / sizeof(kSleepMinutes[0]);
+static int g_sleep_idx = 2;                  // 默认 10 分钟
+static uint32_t idle_sleep_ms() { return kSleepMinutes[g_sleep_idx] * 60000u; }
+static bool sleep_disabled() { return kSleepMinutes[g_sleep_idx] == 0; }
 static bool g_autoplay = false;
 static bool g_audio_ready = false;
 static bool g_book_error = false;
@@ -112,6 +151,8 @@ static constexpr uint32_t LONG_PRESS_MS = 500;
 static constexpr uint32_t KEY_DEBOUNCE_MS = 30;   // 引脚稳定多久才算一次有效电平
 static constexpr uint32_t KEY_MIN_PRESS_MS = 50;  // 短于此时长的脉冲视为干扰，直接丢弃
 static int g_vol_shift = 8;                  // 8 = 0dB（默认最大声）；9/10/11 = -6/-12/-18dB
+static int g_settings_cursor = 0;            // 设置页当前行：0 读音 / 1 音量 / 2 Wi-Fi / 3 深睡
+static constexpr int kSettingsRows = 4;
 static constexpr int kCarrierPrescale = 5;   // 80MHz/5 = 16MHz 载波，噪声更低
 static bool g_examples_ready = false;
 static char g_example[2048];
@@ -187,19 +228,30 @@ static void draw_icon_moon(int x, int y, bool black = true) {
     draw_bitmap9(x, y, kMoon, black);
 }
 
-static void draw_toggle_pill(int right_x, int y, bool on) {
+static void draw_toggle_pill(int right_x, int y, bool on, bool black = true) {
     constexpr int w = 24, h = 12;
     const int x = right_x - w;
-    if (on) {
-        draw_rrect_fill(x, y, w, h, true);
-        draw_rrect_fill(x + w - 10, y + 2, 8, 8, false);
+    if (black) {
+        if (on) {
+            draw_rrect_fill(x, y, w, h, true);
+            draw_rrect_fill(x + w - 10, y + 2, 8, 8, false);
+        } else {
+            draw_rrect_frame(x, y, w, h, true);
+            draw_rrect_fill(x + 2, y + 2, 8, 8, true);
+        }
     } else {
-        draw_rrect_frame(x, y, w, h, true);
-        draw_rrect_fill(x + 2, y + 2, 8, 8, true);
+        // 选中行反白：开关用白色描边/填充
+        if (on) {
+            draw_rrect_fill(x, y, w, h, false);
+            draw_rrect_fill(x + w - 10, y + 2, 8, 8, true);
+        } else {
+            draw_rrect_frame(x, y, w, h, false);
+            draw_rrect_fill(x + 2, y + 2, 8, 8, false);
+        }
     }
 }
 
-static void draw_vol_bars(int right_x, int baseline, int level) {
+static void draw_vol_bars(int right_x, int baseline, int level, bool black = true) {
     // 4 格阶梯柱（level 1..4 对应 -18/-12/-6/0 dB），总宽 4*3 + 3*2 = 18 px
     const int x0 = right_x - 18;
     for (int i = 0; i < 4; ++i) {
@@ -208,10 +260,10 @@ static void draw_vol_bars(int right_x, int baseline, int level) {
         const int by = baseline - bh + 1;
         if (i < level) {
             for (int r = 0; r < bh; ++r)
-                for (int c = 0; c < 3; ++c) lpix(bx + c, by + r, true);
+                for (int c = 0; c < 3; ++c) lpix(bx + c, by + r, black);
         } else {
-            for (int c = 0; c < 3; ++c) { lpix(bx + c, by, true); lpix(bx + c, by + bh - 1, true); }
-            for (int r = 0; r < bh; ++r) { lpix(bx, by + r, true); lpix(bx + 2, by + r, true); }
+            for (int c = 0; c < 3; ++c) { lpix(bx + c, by, black); lpix(bx + c, by + bh - 1, black); }
+            for (int r = 0; r < bh; ++r) { lpix(bx, by + r, black); lpix(bx + 2, by + r, black); }
         }
     }
 }
@@ -290,8 +342,54 @@ static void truncate_label(const char *word, int maxw, const G *glyphs, int coun
     }
 }
 
+// 详解正文的折行：按 font_body 的字宽把 g_example 折成若干行。
+// 空行（段落分隔）会把行号对齐到页边界，让每个义项/例句从新页开始。
+// 返回。 out 为 nullptr 时只统计行数，不记录内容。
+struct ExLine { const char *p; int n; };
+static int wrap_example(ExLine *out, int cap, int rows) {
+    int row = 0;
+    const char *p = g_example;
+    while (*p) {
+        const char *start = p, *space = nullptr;
+        int width = 0;
+        while (*p && *p != '\n') {
+            const char *next = p;
+            const int cp = u8_next(next);
+            const auto *glyph = glyph_find(font_body_glyphs, font_body_count, cp);
+            const int advance = glyph ? glyph->w + 1 : 7;
+            if (p != start && width + advance > view_w() - 16) break;
+            width += advance;
+            if (cp == ' ') space = p;
+            p = next;
+        }
+        if (*p && *p != '\n' && *p != ' ' && space && space > start) p = space;
+        if (out && row / rows == g_example_page && row % rows < 1 + rows && cap > 0) {
+            // 只在当前页范围内收集
+            const int slot = row - g_example_page * rows;
+            if (slot >= 0 && slot < cap) {
+                out[slot].p = start;
+                out[slot].n = static_cast<int>(p - start);
+            }
+        }
+        ++row;
+        while (*p == ' ') ++p;
+        if (*p == '\n') {
+            ++p;
+            if (*p == '\n') {
+                while (*p == '\n') ++p;
+                if (*p) row = ((row + rows - 1) / rows) * rows;
+            }
+        }
+    }
+    return row;
+}
+
 static void draw_examples(const char *word) {
-    constexpr int rows = 5;
+    // 正文用 14px Medium（font_body）：圆体在 12px/1bpp 下笔画会糊在一起。
+    constexpr int rows = 4;
+    constexpr int line_h = 16;   // 4 行时总高 62px，正好等于可用高度，不会溢出下边界
+    constexpr int body_top = 38;              // 词头分隔线下方
+    const int body_bottom = view_h() - 22;    // 页脚上方
     // 顶部左侧留给标题，右侧为电量图标与数字预留 60 px，避免重叠。
     const int title_maxw = view_w() - 68;
     if (glyph_text_right(word, font20_glyphs, font20_count) <= title_maxw) {
@@ -305,47 +403,35 @@ static void draw_examples(const char *word) {
     }
     draw_rule(26);
     if (!*g_example) draw_body(52, g_examples_ready ? "无详解" : "未安装详解包");
-    int row = 0;
-    const char *p = g_example;
-    while (*p) {
-        const char *start = p, *space = nullptr;
-        int width = 0;
-        while (*p && *p != '\n') {
-            const char *next = p;
-            const int cp = u8_next(next);
-            const auto *glyph = glyph_find(font_examples_glyphs, font_examples_count, cp);
-            const int advance = glyph ? glyph->w + 1 : 6;
-            if (p != start && width + advance > view_w() - 16) break;
-            width += advance;
-            if (cp == ' ') space = p;
-            p = next;
-        }
-        if (*p && *p != '\n' && *p != ' ' && space && space > start) p = space;
-        if (row / rows == g_example_page) {
-            char line[256];  // 250 px 下，每行 UTF-8 字节数低于此限
-            const size_t n = static_cast<size_t>(p - start);
-            if (n < sizeof line) {
-                memcpy(line, start, n);
-                line[n] = 0;
-                draw_body(40 + 14 * (row % rows), line);
-            }
-        }
-        ++row;
-        while (*p == ' ') ++p;
-        if (*p == '\n') {
-            ++p;
-            if (*p == '\n') {
-                // 空行分隔释义、例句和义项。下一段另起一页，长段仍可续页。
-                while (*p == '\n') ++p;
-                if (*p) row = ((row + rows - 1) / rows) * rows;
+
+    const int total = wrap_example(nullptr, 0, rows);
+    g_example_pages = total ? (total + rows - 1) / rows : 1;
+
+    // 收集当前页的几行，按实际高度垂直居中
+    ExLine lines[rows] = {};
+    wrap_example(lines, rows, rows);
+    int shown = 0;
+    while (shown < rows && lines[shown].p && lines[shown].n > 0) ++shown;
+
+    if (shown) {
+        const int used = line_h * (shown - 1) + 14;   // 14 = 最后一行字形高
+        const int avail = body_bottom - body_top;
+        int y0 = body_top + (avail - used) / 2;
+        if (y0 < body_top) y0 = body_top;
+        for (int i = 0; i < shown; ++i) {
+            char line[256];
+            if (lines[i].n < static_cast<int>(sizeof line)) {
+                memcpy(line, lines[i].p, lines[i].n);
+                line[lines[i].n] = 0;
+                text_draw(8, y0 + line_h * i, line,
+                          font_body_glyphs, font_body_count, font_body_bits, true);
             }
         }
     }
-    g_example_pages = row ? (row + rows - 1) / rows : 1;
     const int baseline = view_h() - 4;
     draw_rule(baseline - 13);
     draw_key_hint(8, baseline, 'M', "返回");
-    if (row) {
+    if (total) {
         char foot[24];
         snprintf(foot, sizeof foot, "%d/%d", g_example_page + 1, g_example_pages);
         const int fw = text_w(foot, font_examples_glyphs, font_examples_count);
@@ -485,53 +571,65 @@ static void refresh_wifi_summary() {
 static void draw_settings() {
     draw_body(14, "设置");
     draw_rule(20);
-    // 第 1 行：单词读音 + 像素拨动开关
-    draw_icon_speaker(10, 26, true);
-    panel_text(23, 35, "单词读音");
-    if (!g_audio_ready) {
-        panel_right(view_w() - 10, 35, "不可用");
-    } else {
-        draw_toggle_pill(view_w() - 10, 25, g_autoplay);
-        panel_right(view_w() - 39, 35, g_autoplay ? "开" : "关");
+    // 每行一条：上下键移动高亮，中键确定。选中行反白显示。
+    // 行高与文字都按实际字形包围盒居中，不依赖字体基线。
+    static constexpr int row_top[kSettingsRows] = {24, 45, 66, 87};
+    static constexpr int row_h = 21;
+    const int sel = g_settings_cursor;
+    for (int i = 0; i < kSettingsRows; ++i) {
+        if (i == sel) draw_rrect_fill(7, row_top[i], view_w() - 14, row_h, true);
     }
-    draw_rule(41);
-    // 第 2 行：音量 + 4 格阶梯柱
-    panel_text(10, 56, "音量");
+    auto on_row = [&](int i) { return i != sel; };   // 选中行反白，文字用白画
+
+    // 第 1 行：单词读音 + 像素拨动开关
+    draw_icon_speaker(10, row_top[0] + 6, on_row(0));
+    text_center(23, row_top[0], row_h, "单词读音", on_row(0));
     if (!g_audio_ready) {
-        panel_right(view_w() - 10, 56, "--");
+        text_center_right(view_w() - 10, row_top[0], row_h, "不可用", on_row(0));
+    } else {
+        draw_toggle_pill(view_w() - 10, row_top[0] + 5, g_autoplay, on_row(0));
+        text_center_right(view_w() - 39, row_top[0], row_h, g_autoplay ? "开" : "关", on_row(0));
+    }
+    // 第 2 行：音量 + 4 格阶梯柱
+    text_center(10, row_top[1], row_h, "音量", on_row(1));
+    if (!g_audio_ready) {
+        text_center_right(view_w() - 10, row_top[1], row_h, "--", on_row(1));
     } else {
         const int level = 12 - g_vol_shift;  // 8→4, 9→3, 10→2, 11→1
-        draw_vol_bars(view_w() - 10, 55, level);
-        char volume[16];
-        snprintf(volume, sizeof volume, "%d dB", (8 - g_vol_shift) * 6);
-        panel_right(view_w() - 34, 56, volume);
+        text_center_right(view_w() - 34, row_top[1], row_h, [&] {
+            static char volume[16];
+            snprintf(volume, sizeof volume, "%d dB", (8 - g_vol_shift) * 6);
+            return volume;
+        }(), on_row(1));
+        draw_vol_bars(view_w() - 10, row_top[1] + 16, level, on_row(1));
     }
-    draw_rule(62);
-    // 第 3 行：Wi-Fi 配网状态
-    panel_text(10, 77, "Wi-Fi");
-    if (g_wifi_configured) {
+    // 第 3 行：Wi-Fi 配网
+    text_center(10, row_top[2], row_h, "Wi-Fi", on_row(2));
+    {
         char ssid_fit[36];
-        if (text_w(g_wifi_ssid, font_examples_glyphs, font_examples_count) <= 165) {
-            panel_right(view_w() - 10, 77, g_wifi_ssid);
-        } else {
-            truncate_label(g_wifi_ssid, 165, font_examples_glyphs, font_examples_count, ssid_fit, sizeof ssid_fit);
-            panel_right(view_w() - 10, 77, ssid_fit);
+        const char *label = "未配置";
+        if (g_wifi_configured) {
+            if (text_w(g_wifi_ssid, font_examples_glyphs, font_examples_count) <= 165) label = g_wifi_ssid;
+            else {
+                truncate_label(g_wifi_ssid, 165, font_examples_glyphs, font_examples_count, ssid_fit, sizeof ssid_fit);
+                label = ssid_fit;
+            }
         }
-    } else {
-        panel_right(view_w() - 10, 77, "未配置");
+        text_center_right(view_w() - 10, row_top[2], row_h, label, on_row(2));
     }
-    draw_rule(83);
-    // 第 4 行：深睡 + 弯月图标
-    draw_icon_moon(10, 88, true);
-    panel_text(23, 98, "深睡");
+    // 第 4 行：深睡
+    draw_icon_moon(10, row_top[3] + 6, on_row(3));
+    text_center(23, row_top[3], row_h, "深睡", on_row(3));
     char sleep_hint[32];
-    snprintf(sleep_hint, sizeof sleep_hint, "%u 分钟无操作", static_cast<unsigned>(IDLE_SLEEP_MINUTES));
-    panel_right(view_w() - 10, 98, sleep_hint);
+    if (sleep_disabled()) snprintf(sleep_hint, sizeof sleep_hint, "关闭");
+    else snprintf(sleep_hint, sizeof sleep_hint, "%u 分钟", static_cast<unsigned>(kSleepMinutes[g_sleep_idx]));
+    text_center_right(view_w() - 10, row_top[3], row_h, sleep_hint, on_row(3));
     const int baseline = view_h() - 4;
     draw_rule(baseline - 13);
-    int x = draw_key_hint(8, baseline, 'U', "读音") + 8;
-    draw_key_hint(x, baseline, 'D', "音量/长按配网");
-    draw_key_hint_right(view_w() - 8, baseline, 'M', "返回");
+    int x = draw_key_hint(8, baseline, 'U', "选择") + 8;
+    x = draw_key_hint(x, baseline, 'D', "选择") + 8;
+    draw_key_hint(x, baseline, 'M', "确定");
+    draw_key_hint_right(view_w() - 8, baseline, 'M', "长按退出");
 }
 
 static void draw_audio_prompt() {
@@ -626,6 +724,47 @@ static void draw_title(const char *word, const Glyph *glyphs, int count, const u
                                  word, glyphs, count, bits, true);
 }
 
+// 字号 → 实际字形高度（字形的 yoff 从 -h 到 0，高度就是 |最小 yoff|）。
+// 布局算高度时要用这个，不能用名义字号：font32 名义 32px，实际只有 29px 高。
+static constexpr int kHeadH40 = 36, kHeadH32 = 29, kHeadH26 = 23, kHeadH20 = 18;
+static constexpr int head_height_of(int size) {
+    return size == 40 ? kHeadH40 : size == 32 ? kHeadH32 : size == 26 ? kHeadH26 : kHeadH20;
+}
+
+// 这个词最长能用多大字号（只看宽度）。返回 40/32/26/20。
+static int headword_width_limit(const char *word) {
+    const int maxw = view_w() - 20;
+    if (glyph_text_right(word, font40_glyphs, font40_count) <= maxw) return 40;
+    if (glyph_text_right(word, font32_glyphs, font32_count) <= maxw) return 32;
+    if (glyph_text_right(word, font26_glyphs, font26_count) <= maxw) return 26;
+    return 20;
+}
+
+// 词头：按宽度和指定上限选字号，返回实际用的字号（也就是字形高度）。
+// max_size 用来配合竖直布局，内容多时压小字号。
+static int draw_headword_at(const char *word, int base, bool centered, int max_size) {
+    const int maxw = view_w() - 20;
+    const Glyph *g; int n; const uint8_t *b; int size;
+    if (max_size >= 40 && glyph_text_right(word, font40_glyphs, font40_count) <= maxw) {
+        g = font40_glyphs; n = font40_count; b = font40_bits; size = 40;
+    } else if (max_size >= 32 && glyph_text_right(word, font32_glyphs, font32_count) <= maxw) {
+        g = font32_glyphs; n = font32_count; b = font32_bits; size = 32;
+    } else if (max_size >= 26 && glyph_text_right(word, font26_glyphs, font26_count) <= maxw) {
+        g = font26_glyphs; n = font26_count; b = font26_bits; size = 26;
+    } else {
+        g = font20_glyphs; n = font20_count; b = font20_bits; size = 20;
+        if (glyph_text_right(word, font20_glyphs, font20_count) > maxw) {
+            char label[132];
+            truncate_label(word, maxw, font20_glyphs, font20_count, label, sizeof label);
+            text_draw(8, base, label, g, n, b, true);
+            return size;
+        }
+    }
+    const int x = centered ? (view_w() - glyph_text_right(word, g, n)) / 2 : 8;
+    text_draw(x, base, word, g, n, b, true);
+    return size;
+}
+
 static void draw_headword(const char *word, bool centered = false) {
     const int maxw = view_w() - 20;
     if (centered && glyph_text_right(word, font40_glyphs, font40_count) <= maxw) {
@@ -699,49 +838,87 @@ static void draw_study_card(const char *w, const char *ph, const char *cn) {
         return;
     }
 
-    draw_headword(w);
-    int y_body;
-    if (*ph) {
-        text_draw(10, 58, ph, font12l_glyphs, font12l_count, font12l_bits, true);
-        draw_rule(62);
-        y_body = 75;
-    } else {
-        draw_rule(54);
-        y_body = 69;
+    // 先把释义折好行，知道要占几行，才能把「词头 + 音标 + 释义」作为一个整体垂直居中。
+    // 14px 字，行距 16px，最多 3 行。
+    constexpr int kBodyLineH = 16, kBodyMaxLines = 3, kBodyGlyphH = 14;
+    char lines[kBodyMaxLines][256];
+    int nlines = 0;
+    {
+        const int maxw = view_w() - 20;
+        const char *p = cn;
+        while (*p && nlines < kBodyMaxLines) {
+            const char *start = p;
+            int wpx = 0;
+            const char *last_break = nullptr;
+            while (*p) {
+                const char *q = p;
+                const int cp = u8_next(q);
+                if (cp == '\n') break;
+                const auto *gl = glyph_find(font_body_glyphs, font_body_count, cp);
+                const int adv = gl ? gl->w + 1 : 7;
+                if (p != start && wpx + adv > maxw) break;
+                wpx += adv;
+                // 空格断在空格前，标点断在标点后，避免逗号/分号落到下一行行首。
+                if (cp == ' ') last_break = p;
+                else if (cp == ',' || cp == ';' || cp == 0xFF0C || cp == 0xFF1B) last_break = q;
+                p = q;
+            }
+            if (*p && *p != '\n' && last_break && last_break > start) p = last_break;
+            int len = static_cast<int>(p - start);
+            if (len > 255) len = 255;
+            memcpy(lines[nlines], start, len);
+            lines[nlines][len] = 0;
+            ++nlines;
+            if (*p == '\n') p++;
+            while (*p == ' ') p++;
+        }
     }
 
-    // 释义沿整屏宽度排版，保留三行（13 px 行距，底部与页脚线留足呼吸感）。
-    int y = y_body, line = 0;
-    char buf[256];
-    const int maxw = view_w() - 20;
-    const char *p = cn;
-    while (*p && line < 3) {
-        const char *start = p;
-        int wpx = 0;
-        const char *last_break = nullptr;
-        while (*p) {
-            const char *q = p;
-            const int cp = u8_next(q);
-            if (cp == '\n') break;
-            const auto *gl = glyph_find(font_examples_glyphs, font_examples_count, cp);
-            const int adv = gl ? gl->w + 1 : 6;
-            if (p != start && wpx + adv > maxw) break;
-            wpx += adv;
-            // 空格断在空格前，标点断在标点后，避免逗号/分号落到下一行行首。
-            if (cp == ' ') last_break = p;
-            else if (cp == ',' || cp == ';' || cp == 0xFF0C || cp == 0xFF1B) last_break = q;
-            p = q;
-        }
-        if (*p && *p != '\n' && last_break && last_break > start) p = last_break;
-        int len = (int)(p - start);
-        if (len > 250) len = 250;
-        memcpy(buf, start, len);
-        buf[len] = 0;
-        panel_text(10, y, buf);
-        y += 13;
-        line++;
-        if (*p == '\n') p++;
-        while (*p == ' ') p++;
+    // 竖直布局。屏幕高 122，扣掉顶栏和页脚只剩约 81px。
+    // 词头最大 26px：32px 的字头会把中文释义压成一行，主次失衡——这是他明确指出的问题。
+    constexpr int kHeadMaxSize = 26;
+    const int area_top = 24;                  // 顶栏进度轨（y=19）之下
+    const int area_bottom = baseline - 13;    // 页脚线上方
+    const int avail = area_bottom - area_top;
+    const int mid_h = *ph ? 21 : 13;          // 词头基线到释义首行字形顶的距离
+                                              // 有音标：+13 音标基线 +16 分隔线 +5 = 21；无音标：+8 +5 = 13
+    int body_h = nlines ? kBodyLineH * (nlines - 1) + kBodyGlyphH : 0;
+
+    // 词头字号：不超过 26px，也不超过词长允许的值，再按剩余高度降。
+    int head_size = headword_width_limit(w);
+    if (head_size > kHeadMaxSize) head_size = kHeadMaxSize;
+    while (head_size > 20 && head_height_of(head_size) + mid_h + body_h > avail) {
+        head_size = head_size == 26 ? 20 : 20;
+    }
+    if (head_height_of(head_size) + mid_h + body_h > avail) head_size = 20;
+    while (nlines > 1 && head_height_of(head_size) + mid_h + body_h > avail) {
+        --nlines;
+        body_h = kBodyLineH * (nlines - 1) + kBodyGlyphH;
+    }
+
+    const int head_h = head_height_of(head_size);
+    const int content_h = head_h + mid_h + body_h;
+    int top = area_top + (avail - content_h) / 2;
+    if (top < area_top) top = area_top;
+
+    // 词头基线：字形从基线向上 head_h 像素
+    const int head_base = top + head_h;
+    draw_headword_at(w, head_base, false, head_size);
+
+    // 音标行：基线在词头基线下方 13px（12px 字，留 1px 间隙），分隔线再下 4px
+    int y_body;
+    if (*ph) {
+        text_draw(10, head_base + 13, ph, font12l_glyphs, font12l_count, font12l_bits, true);
+        draw_rule(head_base + 16);
+        y_body = head_base + 16 + 5;          // 分隔线下方 5px 开始释义
+    } else {
+        draw_rule(head_base + 8);
+        y_body = head_base + 8 + 5;
+    }
+    // 释义逐行画：y_body 是首行字形顶，text_draw 的 y 是基线
+    for (int i = 0; i < nlines; ++i) {
+        text_draw(10, y_body + kBodyGlyphH + kBodyLineH * i, lines[i],
+                  font_body_glyphs, font_body_count, font_body_bits, true);
     }
     draw_rule(baseline - 13);
     if (g_study_error) {
@@ -1035,31 +1212,56 @@ static void handle_key(int pin, bool longp) {
         draw_page();
         return;
     }
-    if (pin == PIN_KEY_MENU && longp) {        // 长按中键：设置 / 从设置返回
-        if (g_page != Page::Settings) refresh_wifi_summary();
-        g_page = g_page == Page::Settings ? Page::Study : Page::Settings;
+    if (pin == PIN_KEY_MENU && longp) {        // 长按中键：进入 / 退出设置
+        if (g_page == Page::Settings) {
+            g_page = Page::Study;
+        } else {
+            refresh_wifi_summary();
+            g_settings_cursor = 0;
+            g_page = Page::Settings;
+        }
         draw_page();
         return;
     }
     if (g_page == Page::Settings) {
         bool preview_vol = false;
-        if (pin == PIN_KEY_MENU) {
-            g_page = Page::Study;
-        } else if (pin == PIN_KEY_DOWN && longp) {
-            run_wifi_portal();
-        } else if (!longp && g_audio_ready) {
-            if (pin == PIN_KEY_UP) {
-                g_autoplay = !g_autoplay;
+        if (!longp && (pin == PIN_KEY_UP || pin == PIN_KEY_DOWN)) {
+            // 上下移动选择行，到头不循环
+            g_settings_cursor += pin == PIN_KEY_UP ? -1 : 1;
+            if (g_settings_cursor < 0) g_settings_cursor = 0;
+            if (g_settings_cursor >= kSettingsRows) g_settings_cursor = kSettingsRows - 1;
+        } else if (!longp && pin == PIN_KEY_MENU) {
+            // 短按中键确定当前行
+            switch (g_settings_cursor) {
+                case 0:
+                    if (g_audio_ready) {
+                        g_autoplay = !g_autoplay;
 #ifndef WC_DEBUG
-                g_prefs.putBool("voice_opt_in", g_autoplay);
+                        g_prefs.putBool("voice_opt_in", g_autoplay);
 #endif
-            } else {
-                g_vol_shift = g_vol_shift >= 11 ? 8 : g_vol_shift + 1;   // 0 / -6 / -12 / -18 dB
-                audio_set(kCarrierPrescale, g_vol_shift);
+                    }
+                    break;
+                case 1:
+                    if (g_audio_ready) {
+                        g_vol_shift = g_vol_shift >= 11 ? 8 : g_vol_shift + 1;   // 0 / -6 / -12 / -18 dB
+                        audio_set(kCarrierPrescale, g_vol_shift);
 #ifndef WC_DEBUG
-                g_prefs.putInt("vol", g_vol_shift);
+                        g_prefs.putInt("vol", g_vol_shift);
 #endif
-                preview_vol = g_autoplay;
+                        preview_vol = g_autoplay;
+                    }
+                    break;
+                case 2:
+                    run_wifi_portal();   // 打开热点配网
+                    refresh_wifi_summary();
+                    break;
+                default:
+                    g_sleep_idx = (g_sleep_idx + 1) % kSleepChoices;
+#ifndef WC_DEBUG
+                    g_prefs.putInt("sleep_idx", g_sleep_idx);
+#endif
+                    g_last_key_ms = millis();   // 改完重新计时，避免立刻入睡
+                    break;
             }
         }
         draw_page();
@@ -1167,15 +1369,27 @@ struct Key {
 };
 static Key g_keys[] = {Key(PIN_KEY_UP), Key(PIN_KEY_MENU), Key(PIN_KEY_DOWN)};
 
+// 深睡唤醒后，用来唤醒的那颗键此刻仍是按下的（低电平唤醒）。这一下不该算成一次操作，
+// 但也不能一直屏蔽：以前把 suppress_release 设成 true 后就再也清不掉——它只在"松开→再按下"
+// 时复位，而用户按着键唤醒时 k.down 已经是 true，永远走不到那个分支，结果设备被锁死。
+// 改成只屏蔽唤醒后的一小段时间：这段时间内不产生按键事件，之后完全恢复正常。
+static constexpr uint32_t WAKE_IGNORE_MS = 300;
+static uint32_t g_wake_ignore_until = 0;
+
 static void init_keys() {
     const bool gpio_wake = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO;
     const uint64_t wake_pins = gpio_wake ? esp_sleep_get_gpio_wakeup_status() : 0;
+    const uint32_t now = millis();
+    g_wake_ignore_until = wake_pins ? now + WAKE_IGNORE_MS : 0;
     for (auto &k : g_keys) {
         pinMode(k.pin, INPUT_PULLUP);
         k.raw = k.down = digitalRead(k.pin) == LOW;
-        k.suppress_release = k.down || ((wake_pins >> k.pin) & 1);
-        k.t0 = millis();
-        k.t_change = millis();
+        // 唤醒瞬间还按着的那颗键：等它松开后再当作一次正常按键处理（不吞掉），
+        // 仅抑制"它按下"的这一拍，避免刚唤醒就立刻触发长按/短按。
+        k.suppress_release = false;
+        k.long_fired = k.down;      // 按着唤醒的键，先不许触发长按，等松手后复位
+        k.t0 = now;
+        k.t_change = now;
     }
 }
 
@@ -1266,6 +1480,8 @@ void setup() {
     g_autoplay = g_prefs.getBool("voice_opt_in", false);
     g_vol_shift = g_prefs.getInt("vol", 8);
     if (g_vol_shift < 8 || g_vol_shift > 11) g_vol_shift = 8;
+    g_sleep_idx = g_prefs.getInt("sleep_idx", 2);
+    if (g_sleep_idx < 0 || g_sleep_idx >= kSleepChoices) g_sleep_idx = 2;
     { int b = g_prefs.getInt("book", -1); if (b >= 0) g_want_book = b; }
 #endif
     diag_boot();
@@ -1441,6 +1657,9 @@ void loop() {
     for (auto &k : g_keys) {
         bool raw = digitalRead(k.pin) == LOW;
         if (raw != k.raw) { k.raw = raw; k.t_change = now; }
+        // 深睡唤醒后的短暂屏蔽期：这期间只跟踪电平用于消抖，不产生按键事件。
+        // 唤醒键松开时把 long_fired 复位，之后按键完全正常。
+        if (now < g_wake_ignore_until) { if (!raw) k.long_fired = false; continue; }
         if (now - k.t_change < KEY_DEBOUNCE_MS) continue;   // 消抖
         bool d = k.raw;
         if (!d && !k.down) { k.suppress_release = false; k.long_fired = false; }
@@ -1475,7 +1694,7 @@ void loop() {
     }
     // handle_key() 可能执行耗时的配网/下载并推进 g_last_key_ms，必须重新取当前时间再判空闲深睡。
     const uint32_t now2 = millis();
-    if (now2 - g_last_key_ms >= IDLE_SLEEP_MS && !audio_busy()) {
+    if (!sleep_disabled() && now2 - g_last_key_ms >= idle_sleep_ms() && !audio_busy()) {
         bool settled = true;
         for (const auto &k : g_keys) {
             if (now2 - k.t_change < 20) settled = false;
