@@ -8,9 +8,9 @@ const zlib = require('zlib');
 const root = path.resolve(__dirname, '..');
 const out = path.join(root, 'firmware', 'mvp', '.pio', 'local');
 const dict = fs.readFileSync(path.join(out, 'dict.bin'));
-const entries = ['books', 'books_ja'].flatMap(dir =>
+const entries = ['books', 'books_ja', 'books_phrase'].flatMap(dir =>
     JSON.parse(fs.readFileSync(path.join(root, 'data', dir, 'dict.json'), 'utf8'))
-        .map(entry => ({entry, english: dir === 'books'})));
+        .map(entry => ({entry, english: dir !== 'books_ja'})));
 const n = entries.length;
 if (dict.toString('ascii', 0, 4) !== 'WCDT' || dict.readUInt32LE(8) !== n) {
     throw new Error('全局词库不匹配，请先运行 node tools/dictpack.js');
@@ -71,7 +71,8 @@ chunks.forEach((chunk, i) => {
 });
 blockIndex.writeUInt32LE(end, chunks.length * 4);
 head.writeUInt32LE(end, 20);
-if (end > 0x320000) throw new Error(`详解包放不进 3.125 MiB 分区：${end} 字节`);
+const EX_PART = 0x3E0000;   // 3.875 MiB（和 partitions.csv 的 examples 一致）
+if (end > EX_PART) throw new Error(`详解包放不进 3.875 MiB 分区：${end} 字节`);
 const image = Buffer.concat([head, wordIndex, blockIndex, ...chunks], end);
 // 用最终镜像的索引逐词回读，防止索引错位、截断或压缩不可逆。
 const blockBase = head.length + wordIndex.length;

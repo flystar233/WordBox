@@ -14,6 +14,12 @@ __pycache__/
 .claude/settings.local.json
 .claude/
 
+# 本机代码索引（codegraph MCP），换机器要重建
+.codegraph/
+
+# 使用手册：本地导出，不入库
+docs/manual/
+
 # PlatformIO 构建缓存
 .pio/
 

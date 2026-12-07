@@ -30,7 +30,7 @@ const walk = v => {
   else if (Array.isArray(v)) v.forEach(walk);
   else if (v && typeof v === 'object') Object.values(v).forEach(walk);
 };
-const SRC = ['data/books/dict.json', 'data/books/resemble.json', 'data/books_ja/dict.json'];
+const SRC = ['data/books/dict.json', 'data/books/resemble.json', 'data/books_ja/dict.json', 'data/books_phrase/dict.json'];
 for (const f of SRC) walk(JSON.parse(fs.readFileSync(path.join(root, f), 'utf8')));
 const base = new Set([...ascii, ...gb, ...jis]);
 // 看不见的字符：空白（除了普通空格）、零宽字符（U+200B～200F）、行 / 段分隔符（U+2028、2029）、BOM（U+FEFF）

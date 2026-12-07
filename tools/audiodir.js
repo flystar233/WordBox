@@ -18,7 +18,7 @@ if (!names.length) {
     names.push('ox3000_ava_celt20', 'n5_nanami_celt20');
 }
 
-const PART = 0x7C0000;   // 7.75 MiB（和 partitions.csv 的 audio 一致）
+const PART = 0x680000;   // 6.5 MiB（和 partitions.csv 的 audio 一致）
 const HEAD = 16;   // 只有 16 字节头，记录单独拼（之前把记录区长度也算进 head 里，导致记录错位）
 const packs = names.map(nm => {
     const p = path.join(root, 'data', 'audio', 'pack', nm + '.bin');

@@ -36,6 +36,7 @@ const crc32 = buf => {
 const sources = [
     { dir: 'books', lang: 0 },
     { dir: 'books_ja', lang: 1 },
+    { dir: 'books_phrase', lang: 0 },
 ];
 
 // 1) 全局词条按 (lang, dict 内下标) 拼起来
@@ -111,6 +112,13 @@ const booksBin = Buffer.concat([bh, recs, ...arrays]);
 fs.writeFileSync(path.join(out, 'books.bin'), booksBin);
 const chars = new Set();
 for (const { w, ph, cn } of entries) for (const ch of w + ph + cn) chars.add(ch);
+// 卡片只显示前两个义项，但详解页会显示全部：把词组书剩下的义项和例句也收进字库，
+// 否则像 bind up 第三条"沉缅于"里的 缅 会在详解页显示成空白
+for (const { dir } of sources) {
+    for (const e of JSON.parse(fs.readFileSync(path.join(root, 'data', dir, 'dict.json'), 'utf8'))) {
+        for (const x of e.s || []) for (const ch of (x.en || '') + (x.cn || '') + (x.ex || []).join('')) chars.add(ch);
+    }
+}
 for (const { name } of books) for (const ch of name) chars.add(ch);
 fs.writeFileSync(path.join(out, 'dict.chars.txt'), [...chars].sort().join(''), 'utf8');
 const titleChars = new Set();

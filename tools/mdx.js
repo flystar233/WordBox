@@ -170,6 +170,10 @@ function readMdx(file) {
   const enc = +header.Encrypted || 0;   // 旧版写的是 "No"
   if (enc & 1) throw new Error('词条加密（Encrypted=1）要注册码，解不了');
   const utf16 = /utf-?16/i.test(header.Encoding || '');
+  // 1.x 常见 Encoding="GBK"，按 utf8 解会乱码；Node 自带 TextDecoder 支持 gbk/gb18030
+  const charset = utf16 ? 'utf16le' : (/gbk|gb2312|gb18030/i.test(header.Encoding || '') ? 'gb18030' : 'utf8');
+  const dec = charset === 'utf16le' ? null : (() => { try { return new TextDecoder(charset); } catch { return null; } })();
+  const decode = buf => dec ? dec.decode(buf) : buf.toString('utf16le');
   p = 4 + hlen + 4;
 
   // 关键词区
@@ -206,7 +210,7 @@ function readMdx(file) {
       const off = v2 ? Number(kb.readBigUInt64BE(q)) : kb.readUInt32BE(q); q += v2 ? 8 : 4;
       let e = q;
       if (utf16) { while (kb[e] || kb[e + 1]) e += 2; } else { while (kb[e]) e++; }
-      keys.push([off, kb.subarray(q, e).toString(utf16 ? 'utf16le' : 'utf8')]);
+      keys.push([off, decode(kb.subarray(q, e))]);
       q = e + width;
     }
   }
@@ -222,7 +226,7 @@ function readMdx(file) {
   const all = Buffer.concat(parts);
   const entries = keys.map(([off, key], i) => {
     const end = i + 1 < keys.length ? keys[i + 1][0] : all.length;
-    return [key, all.subarray(off, end).toString(utf16 ? 'utf16le' : 'utf8').replace(/\0+$/, '')];
+    return [key, decode(all.subarray(off, end)).replace(/\0+$/, '')];
   });
   return { header, entries };
 }

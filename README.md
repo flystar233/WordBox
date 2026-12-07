@@ -1,6 +1,6 @@
 # 单词机（word-card）
 
-卡片大小的便携背单词机，配备 2.13 寸黑白全反射屏、三颗侧按键和离线 Opus 读音。设备基于 ESP32-C3 与 16 MiB 外挂 Flash，内置 15 本英日词书、全量双语详解、学习进度持久化和可调自动深睡。
+卡片大小的便携背单词机，配备 2.13 寸黑白全反射屏、三颗侧按键和离线 Opus 读音。设备基于 ESP32-C3 与 16 MiB 外挂 Flash，内置 16 本英日词书、全量双语详解、学习进度持久化和可调自动深睡。
 
 ![三按键版单词机外观](docs/enclosure/3key/front.png)
 
@@ -10,7 +10,7 @@
 |---|---|
 | 屏幕 | 2.13 寸全反射 TFT（ST7305，250 × 122，4 线 SPI），静止 600 ms 自动切 LPM 低频保持 |
 | 主控与存储 | ESP32-C3 + 16 MiB 外挂 Flash（W25Q128JVSIQ） |
-| 词库与详解 | 15 本词书（英语 10 本、日语 JLPT N5～N1 共 5 本），去重 20,528 词，全量压缩详解 |
+| 词库与详解 | 16 本词书（英语 10 本、日语 JLPT N5～N1 共 5 本、常用短语 1 本），去重 25,912 词，全量压缩详解 |
 | 读音 | 16 kHz Opus（20 kbps lowdelay CELT，40 ms 包），4× 线性插值 + 二阶噪声整形 SDM 输出 |
 | 操作与电源 | 3 颗侧按键（上、中键、下），402530 锂电池（300 mAh），USB-C 充电 |
 | 整机尺寸 | 64.9 × 30.87 × 13.21 mm，PETG 3D 打印外壳 + 1 mm 亚克力面板 |
@@ -74,21 +74,22 @@
 | 分区 | 偏移 | 大小 | 内容 |
 |---|---|---|---|
 | `app0` | `0x010000` | 3 MiB | 固件与内嵌点阵字库（含 Wi-Fi 与 TLS） |
-| `dict` | `0x310000` | 1.5 MiB | 全部 20,528 词全局词典 |
-| `books` | `0x490000` | 256 KiB | 15 本词书目录与词号表 |
-| `audio` | `0x4D0000` | 7.75 MiB | 读音包目录与包体（出厂牛津 3000 + N5，可联网追加，最多 24 本） |
-| `examples` | `0xC90000` | 3.125 MiB | 全量 15 本书 WCEX v2 压缩详解 |
+| `dict` | `0x310000` | 2 MiB | 全部 25,912 词全局词典 |
+| `books` | `0x510000` | 256 KiB | 16 本词书目录与词号表 |
+| `audio` | `0x550000` | 6.5 MiB | 读音包目录与包体（出厂牛津 3000 + N5，可联网追加，最多 24 本） |
+| `examples` | `0xBD0000` | 3.875 MiB | 全量 16 本书 WCEX v2 压缩详解 |
 | `progress` | `0xFB0000` | 128 KiB | 启动与按键诊断日志 |
 | `coredump` | `0xFD0000` | 64 KiB | 异常崩溃转储 |
 | `study` | `0xFE0000` | 128 KiB | 双银行持久化学习记录（`WCS2`） |
 
 ## 编译与烧录
 
-词库源 JSON、音频文件和生成的点阵字库不纳入 Git 跟踪。英语词库放在 `data/books/`，日语词库由 OK JLPT 五级 JSON 生成到 `data/books_ja/`，之后按以下顺序生成数据镜像并烧录：
+词库源 JSON、音频文件和生成的点阵字库不纳入 Git 跟踪。英语词库放在 `data/books/`，日语词库由 OK JLPT 五级 JSON 生成到 `data/books_ja/`，词组词典由 `data/src/phrase/phrase.mdx` 生成到 `data/books_phrase/`，之后按以下顺序生成数据镜像并烧录：
 
 ```powershell
 # 1. 生成词库、详解与点阵字库（输出到 firmware/mvp/.pio/local/）
 node tools/okjlpt_book.js
+node tools/phrasebook.js
 node tools/dictpack.js
 node tools/examplepack.js
 python tools/fontpack.py --mvp --chars firmware/mvp/.pio/local/dict.chars.txt
