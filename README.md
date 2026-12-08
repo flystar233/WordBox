@@ -84,12 +84,10 @@
 
 ## 编译与烧录
 
-词库源 JSON、音频文件和生成的点阵字库不纳入 Git 跟踪。英语词库放在 `data/books/`，日语词库由 OK JLPT 五级 JSON 生成到 `data/books_ja/`，词组词典由 `data/src/phrase/phrase.mdx` 生成到 `data/books_phrase/`，之后按以下顺序生成数据镜像并烧录：
+设备实际使用的三套词库 JSON 已纳入私有仓库：`data/books/`（英语）、`data/books_ja/`（OK JLPT）、`data/books_phrase/`（常用短语）。合计 23,922 个词条、16 本词书。音频文件、原始词典和生成的点阵字库仍不纳入 Git 跟踪。直接使用仓库中的 JSON 即可打包，无需重新生成日语和短语源词库：
 
 ```powershell
 # 1. 生成词库、详解与点阵字库（输出到 firmware/mvp/.pio/local/）
-node tools/okjlpt_book.js
-node tools/phrasebook.js
 node tools/dictpack.js
 node tools/examplepack.js
 python tools/fontpack.py --mvp --chars firmware/mvp/.pio/local/dict.chars.txt

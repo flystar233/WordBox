@@ -23,14 +23,25 @@ docs/manual/
 # PlatformIO 构建缓存
 .pio/
 
-# 只推代码：以下都是生成物/数据/模型，本机保留、不进仓库
+# 设备实际使用的三套词书 JSON 纳入私有仓库，其他原始数据/生成物仍仅本地保留
 #   data/src/**            原始词典/模型（ecdict、oxford、jlpt、kokoro onnx 等）
-#   data/books*/**         词表 JSON（node tools/dbpack.js 的输入）
 #   data/audio/**          读音 opus/zip/pack（python tools/tts.py + audiodir.js 生成）
 #   data/db/**             词库二进制（node tools/dbpack.js）
 #   firmware/mvp/src/font*.h  字库（python tools/fontpack.py）
 #   docs/screens/**        截图（node tools/preview_ui.py 等生成）
-data/
+data/*
+!data/books/
+!data/books_ja/
+!data/books_phrase/
+data/books/*
+data/books_ja/*
+data/books_phrase/*
+!data/books/books.json
+!data/books/dict.json
+!data/books_ja/books.json
+!data/books_ja/dict.json
+!data/books_phrase/books.json
+!data/books_phrase/dict.json
 !data/audio/override.txt
 docs/screens/
 firmware/mvp/src/font12.h

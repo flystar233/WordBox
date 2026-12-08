@@ -130,6 +130,7 @@ static Preferences g_prefs;
 enum class Page { Study, Examples, Settings, Books, AudioPrompt };
 static Page g_page = Page::Study;
 static bool g_study_ready = false, g_revealed = false, g_study_error = false;
+static bool g_study_empty = false; // 今日新词额度已满且本书无可复习词
 static bool g_first_book = false;
 static char g_net_error[64] = "";
 static char g_wifi_ssid[33] = "";
@@ -1016,8 +1017,9 @@ static void draw_page() {
         draw_rule(20);
         char status[40];
         snprintf(status, sizeof status, "本轮记得 %u 词", unsigned(r.passed));
-        panel_text(10, 56, r.passed && r.book == book_current() ? status : "开始学习");
+        panel_text(10, 56, g_study_empty ? "今日新词已满" : r.passed && r.book == book_current() ? status : "开始学习");
         if (g_study_error) panel_text(10, 80, "保存失败，请重试");
+        else if (g_study_empty) panel_text(10, 80, "可在设置调高上限");
         const int baseline = view_h() - 4;
         draw_rule(baseline - 13);
         draw_key_hint(8, baseline, 'M', "下一轮");
@@ -1108,7 +1110,11 @@ static void start_study_round() {
         next.cards[i - 1] = next.cards[k];
         next.cards[k] = t;
     }
-    g_study_error = !next.left || !study::begin(next);
+    // 排不出词不一定是保存失败：这本书全是从没学过的新词、而今日新词额度已满时，
+    // 本轮本来就该是空的。只有连词表都是空的时候才算词库异常。
+    const bool empty = !next.left;
+    g_study_empty = empty && n_fresh > 0 && !n_soon;
+    g_study_error = (empty && !g_study_empty) || (!empty && !study::begin(next));
     g_revealed = false;
 }
 
