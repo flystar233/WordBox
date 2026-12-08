@@ -151,8 +151,18 @@ static constexpr uint32_t LONG_PRESS_MS = 500;
 static constexpr uint32_t KEY_DEBOUNCE_MS = 30;   // 引脚稳定多久才算一次有效电平
 static constexpr uint32_t KEY_MIN_PRESS_MS = 50;  // 短于此时长的脉冲视为干扰，直接丢弃
 static int g_vol_shift = 8;                  // 8 = 0dB（默认最大声）；9/10/11 = -6/-12/-18dB
-static int g_settings_cursor = 0;            // 设置页当前行：0 读音 / 1 音量 / 2 Wi-Fi / 3 深睡
-static constexpr int kSettingsRows = 4;
+static int g_settings_cursor = 0;            // 设置页当前行
+enum { kRowVoice, kRowVolume, kRowNewLimit, kRowStrength, kRowWifi, kRowSleep, kSettingsRows };
+// 每日新词上限（最近 24 小时内第一次评分的新词数），0 表示不限。
+static const uint8_t kNewLimits[] = {10, 20, 30, 50, 0};
+static constexpr int kNewLimitChoices = sizeof(kNewLimits) / sizeof(kNewLimits[0]);
+static int g_new_idx = 1;                    // 默认 20
+// 复习强度：整体缩放复习间隔，只影响之后的排期。
+static const uint8_t kStrengthPercent[] = {70, 100, 150};
+static const char *const kStrengthNames[] = {"紧凑", "标准", "宽松"};
+static constexpr int kStrengthChoices = sizeof(kStrengthPercent) / sizeof(kStrengthPercent[0]);
+static int g_strength_idx = 1;
+static int g_book_due = 0;                   // 当前书到期待复习的词数（顶栏显示）
 static constexpr int kCarrierPrescale = 5;   // 80MHz/5 = 16MHz 载波，噪声更低
 static bool g_examples_ready = false;
 static char g_example[2048];
@@ -496,10 +506,26 @@ static int count_book_mastered(int book) {
         const int got = book_read_words_for(book, base, ids, 128);
         if (got <= 0) break;
         for (int j = 0; j < got; ++j) {
-            if (ids[j] < dcount && study::state(ids[j]) == 1) ++mastered;
+            if (ids[j] < dcount && study::mastered(ids[j])) ++mastered;
         }
     }
     return mastered;
+}
+
+static int count_book_due(int book) {
+    if (!g_study_ready || book < 0 || book >= books_count()) return 0;
+    const int total = book_words(book);
+    const unsigned dcount = dict_count();
+    const uint32_t t = study::now();
+    uint32_t ids[128];
+    int due = 0;
+    for (int base = 0; base < total; base += 128) {
+        const int got = book_read_words_for(book, base, ids, 128);
+        if (got <= 0) break;
+        for (int j = 0; j < got; ++j)
+            if (ids[j] < dcount && study::level(ids[j]) && study::due(ids[j]) <= t) ++due;
+    }
+    return due;
 }
 
 static void refresh_books_mastered() {
@@ -571,59 +597,84 @@ static void refresh_wifi_summary() {
 static void draw_settings() {
     draw_body(14, "设置");
     draw_rule(20);
-    // 每行一条：上下键移动高亮，中键确定。选中行反白显示。
-    // 行高与文字都按实际字形包围盒居中，不依赖字体基线。
-    static constexpr int row_top[kSettingsRows] = {24, 45, 66, 87};
-    static constexpr int row_h = 21;
+    // 6 项、一屏 4 行：选中行前保留一行，滚到底后不再下移。上下键移动高亮，中键确定。
+    static constexpr int rows = 4, row_h = 21;
+    static constexpr int row_top[rows] = {24, 45, 66, 87};
     const int sel = g_settings_cursor;
-    for (int i = 0; i < kSettingsRows; ++i) {
-        if (i == sel) draw_rrect_fill(7, row_top[i], view_w() - 14, row_h, true);
-    }
-    auto on_row = [&](int i) { return i != sel; };   // 选中行反白，文字用白画
-
-    // 第 1 行：单词读音 + 像素拨动开关
-    draw_icon_speaker(10, row_top[0] + 6, on_row(0));
-    text_center(23, row_top[0], row_h, "单词读音", on_row(0));
-    if (!g_audio_ready) {
-        text_center_right(view_w() - 10, row_top[0], row_h, "不可用", on_row(0));
-    } else {
-        draw_toggle_pill(view_w() - 10, row_top[0] + 5, g_autoplay, on_row(0));
-        text_center_right(view_w() - 39, row_top[0], row_h, g_autoplay ? "开" : "关", on_row(0));
-    }
-    // 第 2 行：音量 + 4 格阶梯柱
-    text_center(10, row_top[1], row_h, "音量", on_row(1));
-    if (!g_audio_ready) {
-        text_center_right(view_w() - 10, row_top[1], row_h, "--", on_row(1));
-    } else {
-        const int level = 12 - g_vol_shift;  // 8→4, 9→3, 10→2, 11→1
-        text_center_right(view_w() - 34, row_top[1], row_h, [&] {
-            static char volume[16];
-            snprintf(volume, sizeof volume, "%d dB", (8 - g_vol_shift) * 6);
-            return volume;
-        }(), on_row(1));
-        draw_vol_bars(view_w() - 10, row_top[1] + 16, level, on_row(1));
-    }
-    // 第 3 行：Wi-Fi 配网
-    text_center(10, row_top[2], row_h, "Wi-Fi", on_row(2));
-    {
-        char ssid_fit[36];
-        const char *label = "未配置";
-        if (g_wifi_configured) {
-            if (text_w(g_wifi_ssid, font_examples_glyphs, font_examples_count) <= 165) label = g_wifi_ssid;
-            else {
-                truncate_label(g_wifi_ssid, 165, font_examples_glyphs, font_examples_count, ssid_fit, sizeof ssid_fit);
-                label = ssid_fit;
+    const int last_start = kSettingsRows - rows;
+    int first = sel > 0 ? sel - 1 : 0;
+    if (first > last_start) first = last_start;
+    const int right = view_w() - 14;   // 右侧留出滚动条
+    for (int r = 0; r < rows; ++r) {
+        const int item = first + r, y = row_top[r];
+        const bool fg = item != sel;   // 选中行反白，文字用白画
+        if (!fg) draw_rrect_fill(7, y, right - 7, row_h, true);
+        switch (item) {
+            case kRowVoice:
+                draw_icon_speaker(10, y + 6, fg);
+                text_center(23, y, row_h, "单词读音", fg);
+                if (!g_audio_ready) {
+                    text_center_right(right - 4, y, row_h, "不可用", fg);
+                } else {
+                    draw_toggle_pill(right - 4, y + 5, g_autoplay, fg);
+                    text_center_right(right - 33, y, row_h, g_autoplay ? "开" : "关", fg);
+                }
+                break;
+            case kRowVolume:
+                text_center(10, y, row_h, "音量", fg);
+                if (!g_audio_ready) {
+                    text_center_right(right - 4, y, row_h, "--", fg);
+                } else {
+                    char volume[16];
+                    snprintf(volume, sizeof volume, "%d dB", (8 - g_vol_shift) * 6);
+                    text_center_right(right - 28, y, row_h, volume, fg);
+                    draw_vol_bars(right - 4, y + 16, 12 - g_vol_shift, fg);   // 8→4, 9→3, 10→2, 11→1
+                }
+                break;
+            case kRowNewLimit: {
+                text_center(10, y, row_h, "每日新词", fg);
+                char limit[16];
+                if (kNewLimits[g_new_idx]) snprintf(limit, sizeof limit, "%u", unsigned(kNewLimits[g_new_idx]));
+                else snprintf(limit, sizeof limit, "不限");
+                text_center_right(right - 4, y, row_h, limit, fg);
+                break;
+            }
+            case kRowStrength:
+                text_center(10, y, row_h, "复习强度", fg);
+                text_center_right(right - 4, y, row_h, kStrengthNames[g_strength_idx], fg);
+                break;
+            case kRowWifi: {
+                text_center(10, y, row_h, "Wi-Fi", fg);
+                char ssid_fit[36];
+                const char *label = "未配置";
+                if (g_wifi_configured) {
+                    if (text_w(g_wifi_ssid, font_examples_glyphs, font_examples_count) <= 160) label = g_wifi_ssid;
+                    else {
+                        truncate_label(g_wifi_ssid, 160, font_examples_glyphs, font_examples_count, ssid_fit, sizeof ssid_fit);
+                        label = ssid_fit;
+                    }
+                }
+                text_center_right(right - 4, y, row_h, label, fg);
+                break;
+            }
+            default: {
+                draw_icon_moon(10, y + 6, fg);
+                text_center(23, y, row_h, "深睡", fg);
+                char sleep_hint[32];
+                if (sleep_disabled()) snprintf(sleep_hint, sizeof sleep_hint, "关闭");
+                else snprintf(sleep_hint, sizeof sleep_hint, "%u 分钟", static_cast<unsigned>(kSleepMinutes[g_sleep_idx]));
+                text_center_right(right - 4, y, row_h, sleep_hint, fg);
+                break;
             }
         }
-        text_center_right(view_w() - 10, row_top[2], row_h, label, on_row(2));
     }
-    // 第 4 行：深睡
-    draw_icon_moon(10, row_top[3] + 6, on_row(3));
-    text_center(23, row_top[3], row_h, "深睡", on_row(3));
-    char sleep_hint[32];
-    if (sleep_disabled()) snprintf(sleep_hint, sizeof sleep_hint, "关闭");
-    else snprintf(sleep_hint, sizeof sleep_hint, "%u 分钟", static_cast<unsigned>(kSleepMinutes[g_sleep_idx]));
-    text_center_right(view_w() - 10, row_top[3], row_h, sleep_hint, on_row(3));
+    {
+        const int bx = view_w() - 9, by0 = 25, bh = rows * row_h - 4;
+        for (int y = by0; y < by0 + bh; y += 3) lpix(bx, y, true);
+        const int thumb_h = bh * rows / kSettingsRows;
+        const int thumb_y = by0 + (bh - thumb_h) * first / last_start;
+        for (int y = thumb_y; y < thumb_y + thumb_h; ++y) { lpix(bx, y, true); lpix(bx + 1, y, true); }
+    }
     const int baseline = view_h() - 4;
     draw_rule(baseline - 13);
     int x = draw_key_hint(8, baseline, 'U', "选择") + 8;
@@ -790,26 +841,26 @@ static bool study_has_card() {
 static void draw_study_card(const char *w, const char *ph, const char *cn) {
     const int cur = book_current();
     const char *bname = book_name(cur);
+    // 顶栏：书名、新词/复习标签 …… 待复习数、电量（右侧 60 px 留给电量）。
+    // 已掌握进度只用下方进度轨表示，具体数字在词书列表里看。
     panel_text(8, 13, bname);
-    char progress[24] = "";
-    int prog_left = view_w() - 60;
+    int right_left = view_w() - 60;
     const int total = db_count();
     const int done = (cur >= 0 && cur < 24) ? g_book_mastered[cur] : 0;
-    if (total > 0) {
-        snprintf(progress, sizeof progress, "%d/%d", done, total);
-        const int pw = text_w(progress, font_examples_glyphs, font_examples_count);
-        prog_left = view_w() - 60 - pw;
-        panel_text(prog_left, 13, progress);
+    if (g_book_due > 0) {
+        char due[24];
+        snprintf(due, sizeof due, "待复习 %d", g_book_due);
+        right_left -= text_w(due, font_examples_glyphs, font_examples_count);
+        panel_text(right_left, 13, due);
     }
+    const uint8_t card_level = study_has_card() ? study::level(dict_index(study::round().cards[0])) : 0;
     if (study_has_card()) {
-        const uint8_t st = study::state(dict_index(study::round().cards[0]));
-        if (st == 2 || st == 3) {
-            const int bx = 8 + text_w(bname, font_examples_glyphs, font_examples_count) + 5;
-            const int bw = text_w("复习", font_examples_glyphs, font_examples_count) + 6;
-            if (bx + bw + 4 < prog_left) {
-                draw_rrect_fill(bx, 3, bw, 12, true);
-                panel_text(bx + 3, 13, "复习", false);
-            }
+        const char *tag = card_level ? "复习" : "新";
+        const int bx = 8 + text_w(bname, font_examples_glyphs, font_examples_count) + 5;
+        const int bw = text_w(tag, font_examples_glyphs, font_examples_count) + 6;
+        if (bx + bw + 6 < right_left) {
+            draw_rrect_fill(bx, 3, bw, 12, true);
+            panel_text(bx + 3, 13, tag, false);
         }
     }
     // 顶栏下方 2 px 全宽极细学习进度轨（虚点底轨 + 已掌握实心段）
@@ -904,6 +955,20 @@ static void draw_study_card(const char *w, const char *ph, const char *cn) {
     // 词头基线：字形从基线向上 head_h 像素
     const int head_base = top + head_h;
     draw_headword_at(w, head_base, false, head_size);
+    // 复习词在词头右侧用 8 个小点显示等级（实心 = 已达到的档位），放不下就不画。
+    if (card_level) {
+        constexpr int dot = 4, gap = 2, dots_w = study::max_level * (dot + gap) - gap;
+        const int dx0 = view_w() - 10 - dots_w;
+        const Glyph *hg = head_size == 26 ? font26_glyphs : font20_glyphs;
+        const int hn = head_size == 26 ? font26_count : font20_count;
+        if (8 + glyph_text_right(w, hg, hn) + 8 < dx0) {
+            for (int i = 0; i < study::max_level; ++i) {
+                const int x = dx0 + i * (dot + gap), y = head_base - dot - 2;
+                if (i < card_level) draw_rrect_fill(x, y, dot, dot, true);
+                else draw_rrect_frame(x, y, dot, dot, true);
+            }
+        }
+    }
 
     // 音标行：基线在词头基线下方 13px（12px 字，留 1px 间隙），分隔线再下 4px
     int y_body;
@@ -971,15 +1036,22 @@ static void maybe_play_current() {
     }
 }
 
+// 在 key 最小的前 capacity 个里保留 pos；满了就替换掉当前 key 最大的那个。
+static void keep_smallest(uint16_t *pos, uint32_t *key, unsigned &n, uint16_t p, uint32_t k) {
+    if (n < study::capacity) { pos[n] = p; key[n++] = k; return; }
+    unsigned worst = 0;
+    for (unsigned i = 1; i < n; ++i) if (key[i] > key[worst]) worst = i;
+    if (k < key[worst]) { pos[worst] = p; key[worst] = k; }
+}
+
 static void start_study_round() {
+    constexpr unsigned cap = study::capacity;
     study::Round next{};
     next.book = static_cast<uint8_t>(book_current());
-    uint16_t urgent[study::capacity];     // state == 2（忘了待重练）
-    uint16_t review[study::capacity];     // state == 3（上轮错词下轮巩固）
-    uint16_t fresh[20];                   // state == 0（前 20 个未学词）
-    uint16_t mastered[study::capacity];   // state == 1（全书掌握后的水塘抽样复习）
-    unsigned n_urgent = 0, n_review = 0, n_fresh = 0, n_mastered = 0;
-    uint32_t mastered_seen = 0;
+    uint16_t due_pos[cap], soon_pos[cap], fresh[20];
+    uint32_t due_key[cap], soon_key[cap];
+    unsigned n_due = 0, n_soon = 0, n_fresh = 0, due_total = 0;
+    const uint32_t now = study::now();
     const int total = db_count();
     const unsigned dcount = dict_count();
     uint32_t ids[128];
@@ -990,34 +1062,51 @@ static void start_study_round() {
             const uint32_t id = ids[j];
             if (id >= dcount) continue;
             const uint16_t pos = static_cast<uint16_t>(base + j);
-            const uint8_t st = study::state(id);
-            if (st == 2 && n_urgent < study::capacity) urgent[n_urgent++] = pos;
-            else if (st == 3 && n_review < study::capacity) review[n_review++] = pos;
-            else if (st == 0 && n_fresh < 20) fresh[n_fresh++] = pos;
-            else if (st == 1) {
-                ++mastered_seen;
-                if (n_mastered < study::capacity) {
-                    mastered[n_mastered++] = pos;
-                } else {
-                    const uint32_t slot = esp_random() % mastered_seen;
-                    if (slot < study::capacity) mastered[slot] = pos;
-                }
+            const uint8_t lv = study::level(id);
+            if (lv == 0) {
+                if (n_fresh < 20) fresh[n_fresh++] = pos;
+                continue;
+            }
+            const uint32_t d = study::due(id);
+            // 低 8 位放随机数，同一小时到期的词随机打破平局。
+            const uint32_t tie = esp_random() & 0xFF;
+            if (d <= now) {
+                ++due_total;
+                // 学习档（刚忘过）最优先，其余按到期时间早的优先。
+                keep_smallest(due_pos, due_key, n_due, pos, lv == 1 ? tie : ((d + 1) << 8) | tie);
+            } else {
+                keep_smallest(soon_pos, soon_key, n_soon, pos, (d << 8) | tie);
             }
         }
     }
-    // 优先复习待重练(2)与巩固词(3)，再配最多 5 个新词(0)；全书掌握时随机抽已掌握词(1)复习。
-    const unsigned fresh_quota = n_fresh < 5 ? n_fresh : 5;
-    const unsigned review_quota = study::capacity - fresh_quota;
-    for (unsigned i = 0; i < n_urgent && next.left < review_quota; ++i) next.cards[next.left++] = urgent[i];
-    for (unsigned i = 0; i < n_review && next.left < review_quota; ++i) next.cards[next.left++] = review[i];
+    // 到期词先排；到期越多新词越少，到期满一轮就暂停新词，到期不超过 5 个时补满 5 个新词。
+    g_book_due = static_cast<int>(due_total);
+    unsigned fresh_quota = cap - (due_total < cap ? due_total : cap);
+    if (fresh_quota > 5) fresh_quota = 5;
+    if (fresh_quota > n_fresh) fresh_quota = n_fresh;
+    // 每日新词上限：按最近 24 小时内已学的新词数扣减。
+    if (const unsigned limit = kNewLimits[g_new_idx]) {
+        const unsigned used = study::new_last_day();
+        const unsigned room = used < limit ? limit - used : 0;
+        if (fresh_quota > room) fresh_quota = room;
+    }
+    for (unsigned i = 0; i < n_due; ++i) next.cards[next.left++] = due_pos[i];
     for (unsigned i = 0; i < fresh_quota; ++i) {
         const unsigned other = i + esp_random() % (n_fresh - i);
         const uint16_t card = fresh[other];
         fresh[other] = fresh[i];
         next.cards[next.left++] = card;
     }
+    // 没有到期词也没有可学的新词（全书学完或今日新词已满）：提前复习最快到期的词。
     if (!next.left) {
-        for (unsigned i = 0; i < n_mastered; ++i) next.cards[next.left++] = mastered[i];
+        for (unsigned i = 0; i < n_soon; ++i) next.cards[next.left++] = soon_pos[i];
+    }
+    // 复习词和新词打散混排。
+    for (unsigned i = next.left; i > 1; --i) {
+        const unsigned k = esp_random() % i;
+        const uint16_t t = next.cards[i - 1];
+        next.cards[i - 1] = next.cards[k];
+        next.cards[k] = t;
     }
     g_study_error = !next.left || !study::begin(next);
     g_revealed = false;
@@ -1181,6 +1270,7 @@ static void handle_key(int pin, bool longp) {
                 if (!study_has_card()) start_study_round();
                 if (g_book_cursor >= 0 && g_book_cursor < 24)
                     g_book_mastered[g_book_cursor] = count_book_mastered(g_book_cursor);
+                g_book_due = count_book_due(g_book_cursor);
                 if (!book_has_audio(g_book_cursor)) {
                     g_net_error[0] = '\0';
                     refresh_wifi_summary();
@@ -1233,7 +1323,7 @@ static void handle_key(int pin, bool longp) {
         } else if (!longp && pin == PIN_KEY_MENU) {
             // 短按中键确定当前行
             switch (g_settings_cursor) {
-                case 0:
+                case kRowVoice:
                     if (g_audio_ready) {
                         g_autoplay = !g_autoplay;
 #ifndef WC_DEBUG
@@ -1241,7 +1331,7 @@ static void handle_key(int pin, bool longp) {
 #endif
                     }
                     break;
-                case 1:
+                case kRowVolume:
                     if (g_audio_ready) {
                         g_vol_shift = g_vol_shift >= 11 ? 8 : g_vol_shift + 1;   // 0 / -6 / -12 / -18 dB
                         audio_set(kCarrierPrescale, g_vol_shift);
@@ -1251,7 +1341,20 @@ static void handle_key(int pin, bool longp) {
                         preview_vol = g_autoplay;
                     }
                     break;
-                case 2:
+                case kRowNewLimit:
+                    g_new_idx = (g_new_idx + 1) % kNewLimitChoices;
+#ifndef WC_DEBUG
+                    g_prefs.putInt("new_idx", g_new_idx);
+#endif
+                    break;
+                case kRowStrength:
+                    g_strength_idx = (g_strength_idx + 1) % kStrengthChoices;
+                    study::set_interval_scale(kStrengthPercent[g_strength_idx]);
+#ifndef WC_DEBUG
+                    g_prefs.putInt("strength_idx", g_strength_idx);
+#endif
+                    break;
+                case kRowWifi:
                     run_wifi_portal();   // 打开热点配网
                     refresh_wifi_summary();
                     break;
@@ -1305,6 +1408,7 @@ static void handle_key(int pin, bool longp) {
         // 未揭晓时短按上键：撤销上一次手滑跳过或误评，拉回刚才那个词。
         if (study::can_undo()) {
             g_study_error = !study::undo();
+            if (!g_study_error) g_book_due = count_book_due(book_current());
             if (!g_study_error) {
                 const int cur = book_current();
                 if (cur >= 0 && cur < 24) g_book_mastered[cur] = count_book_mastered(cur);
@@ -1314,14 +1418,19 @@ static void handle_key(int pin, bool longp) {
         }
     } else if (!longp && (g_revealed || pin == PIN_KEY_DOWN)) {
         // 未揭晓时，下键是熟词快进；揭晓后才按上下键自评。
-        const bool remembered = !g_revealed || pin == PIN_KEY_UP;
+        const study::Grade g = !g_revealed ? study::Grade::Known
+            : pin == PIN_KEY_UP ? study::Grade::Remembered : study::Grade::Forgot;
         const uint32_t word_id = dict_index(study::round().cards[0]);
-        const uint8_t before = study::state(word_id);
-        g_study_error = !study::grade(word_id, remembered);
+        const uint32_t t = study::now();
+        auto is_due = [&] { return study::level(word_id) && study::due(word_id) <= t; };
+        const bool before = study::mastered(word_id), was_due = is_due();
+        g_study_error = !study::grade(word_id, g);
         if (!g_study_error) {
-            const uint8_t after = study::state(word_id);
+            const bool after = study::mastered(word_id);
             const int cur = book_current();
-            if (cur >= 0 && cur < 24) g_book_mastered[cur] += (after == 1 ? 1 : 0) - (before == 1 ? 1 : 0);
+            if (cur >= 0 && cur < 24) g_book_mastered[cur] += int(after) - int(before);
+            g_book_due += int(is_due()) - int(was_due);
+            if (g_book_due < 0) g_book_due = 0;
             g_revealed = false;
             // 本轮走完后自动无缝接上下一轮，不再每 5 词停下要求按中键。
             if (!study_has_card()) start_study_round();
@@ -1481,6 +1590,11 @@ void setup() {
     g_vol_shift = g_prefs.getInt("vol", 8);
     if (g_vol_shift < 8 || g_vol_shift > 11) g_vol_shift = 8;
     g_sleep_idx = g_prefs.getInt("sleep_idx", 2);
+    g_new_idx = g_prefs.getInt("new_idx", 1);
+    if (g_new_idx < 0 || g_new_idx >= kNewLimitChoices) g_new_idx = 1;
+    g_strength_idx = g_prefs.getInt("strength_idx", 1);
+    if (g_strength_idx < 0 || g_strength_idx >= kStrengthChoices) g_strength_idx = 1;
+    study::set_interval_scale(kStrengthPercent[g_strength_idx]);
     if (g_sleep_idx < 0 || g_sleep_idx >= kSleepChoices) g_sleep_idx = 2;
     { int b = g_prefs.getInt("book", -1); if (b >= 0) g_want_book = b; }
 #endif
@@ -1525,6 +1639,7 @@ void setup() {
         if (!study_has_card()) start_study_round();
         const int cur = book_current();
         if (cur >= 0 && cur < 24) g_book_mastered[cur] = count_book_mastered(cur);
+        g_book_due = count_book_due(cur);
         g_page = Page::Study;
     } else {
         g_first_book = true;
