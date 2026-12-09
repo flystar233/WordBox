@@ -1,8 +1,10 @@
-# 单词机（word-card）
+# 词匣 WordBox
 
-卡片大小的便携背单词机，配备 2.13 寸黑白全反射屏、三颗侧按键和离线 Opus 读音。设备基于 ESP32-C3 与 16 MiB 外挂 Flash，内置 16 本英日词书、全量双语详解、学习进度持久化和可调自动深睡。
+卡片大小的便携背单词机，配备 2.13 寸黑白全反射屏、三颗侧按键和离线 Opus 读音。设备采用 ESP32-C3 和 16 MiB 外挂 Flash，内置 16 本词书，支持间隔复习、学习进度保存和可调自动深睡。
 
 ![三按键版单词机外观](docs/enclosure/3key/front.png)
+
+[项目介绍（HTML）](docs/open-source-description.html) · [360° 外观](docs/enclosure/3key/turntable.gif) · [外壳与亚克力爆炸图](docs/enclosure/3key/acrylic-exploded.gif)
 
 ## 主要规格
 
@@ -10,8 +12,8 @@
 |---|---|
 | 屏幕 | 2.13 寸全反射 TFT（ST7305，250 × 122，4 线 SPI），静止 600 ms 自动切 LPM 低频保持 |
 | 主控与存储 | ESP32-C3 + 16 MiB 外挂 Flash（W25Q128JVSIQ） |
-| 词库与详解 | 16 本词书（英语 10 本、日语 JLPT N5～N1 共 5 本、常用短语 1 本），去重 25,912 词，全量压缩详解 |
-| 读音 | 16 kHz Opus（20 kbps lowdelay CELT，40 ms 包），4× 线性插值 + 二阶噪声整形 SDM 输出 |
+| 词库与详解 | 16 本词书（英语 10 本、日语 JLPT N5～N1 共 5 本、常用短语 1 本），共 23,922 个全局词条，提供释义及词库收录的详解和例句 |
+| 读音 | 16 kHz Opus（20 kbps lowdelay CELT，40 ms 包），8 倍线性插值和一阶噪声整形，SDM 输出 |
 | 操作与电源 | 3 颗侧按键（上、中键、下），402530 锂电池（300 mAh），USB-C 充电 |
 | 整机尺寸 | 64.9 × 30.87 × 13.21 mm，PETG 3D 打印外壳 + 1 mm 亚克力面板 |
 
@@ -36,12 +38,10 @@
 | 下键 | 已熟跳过 | 忘了（回队尾重练） | 下一页 | 下移选中项 | 重听当前词读音 |
 | 中键 | 揭晓释义 | 查看详解 | 返回词卡 | 确定当前项 | 进入或退出设置 |
 
-其他行为说明：
-
-- **复习机制**：每轮优先排入待重练和上轮错词的巩固词，再补最多 5 个新词。本轮答完自动开启下一轮，不中断刷词。本轮点过“忘了”的词重练答对后会进入下轮巩固，下一轮首次答对才记为掌握。
-- **读音与静音**：单词读音默认关闭，需在设置页手动开启；开机、唤醒和复位保持安静。在设置页切音量时，读音开启会播当前词试听，关闭时保持静音。
-- **自动深睡**：连续无操作达到设定时长（1 / 5 / 10 / 30 分钟或关闭，默认 10 分钟）后自动断屏并锁存电源引脚进入深睡，按上键或中键唤醒。时长在设置页切换并保存在 NVS。
-- **按键抗干扰**：消抖 30 ms，完整按下短于 50 ms 的脉冲直接丢弃，避免设备静置时因引脚毛刺自行跳词或朗读。
+- **复习机制**采用 Leitner 间隔复习。每轮最多 10 词，优先选择到期词，再补最多 5 个新词。达到 7 天档的词计入已掌握。设置页可调整每日新词上限和复习强度，默认每天 20 个新词、标准强度。具体规则见 [固件说明](firmware/mvp/README.md#学习模式与存储)。
+- **读音**默认关闭，可在设置页开启。读音开启时，调整音量会播放当前词试听。
+- **自动深睡**默认为空闲 10 分钟后触发，可在设置页改为 1、5、30 分钟或关闭。进入深睡前设备会关闭屏幕，按上键或中键唤醒。时长保存在 NVS。
+- **按键**消抖时间为 30 ms，固件会忽略短于 50 ms 的按下脉冲。
 
 ## 续航估算
 
@@ -54,37 +54,35 @@
 | 重：累计亮屏 4 h、翻词 800 次、发音 300 次 | 约 49 mAh | 约 6 天 |
 | 纯深睡 | 0.022 mA | 数百天（实际受电池自放电限制） |
 
-要点：
-
-- **亮屏期间主控才是主要负载**。LPM 只把屏幕降到约 14 µA，ESP32-C3 主循环仍全速运行（空闲约 10～20 mA），因此常亮时整机约 10～20 mA，仅能撑 15～30 小时。上表按 10 mA 计算，若实测接近 20 mA，续航大致减半。
-- **深睡是唯一真正省电的状态**（22 µA）。设置页选择“关闭深睡”后设备不会自动入睡，续航会从“天”级降到“十几小时”级，只在需要长时间停留同一画面时使用。
+屏幕静止时进入低功耗模式（LPM），屏幕电流约 14 µA。亮屏时的主要负载是仍在运行的 ESP32-C3，整机电流约 10 mA～20 mA。上表按 10 mA 估算亮屏待机。若关闭自动深睡并持续亮屏，估算续航约 15 小时～30 小时。
 
 ## Wi-Fi 按需下载读音
 
-读音包可放在对象存储按需下载。出厂已内置牛津 3000 和 N5 的读音；再下载别的词书时优先追加到分区末尾，原有读音保持可用，只有空间确实不够时才清空重写。
+默认烧录的读音镜像包含牛津 3000 和 N5。其他词书的读音包可放在对象存储上，按需下载。
 
-1. **配网**：长按中键进设置页，下移到 Wi-Fi 行后**短按中键**开启热点 `WordCard-Setup`。手机连上后打开 `192.168.4.1`，选择或填写 2.4 GHz Wi-Fi 与密码，读音包地址**留空即用固件内置默认地址**。凭证保存在 NVS，后续无需重复配置。
-2. **下载**：长按上键进词书列表，选一本没有读音的词书按中键，弹出提示页后按中键开始下载。屏幕显示进度条，全部写完后才原子写入目录头，中断不会破坏已有读音。下载过程按中键可取消。
-3. **实现要点**：联网前校验电压不低于 3.55 V；下载前临时释放 Opus 解码器与 PCM 缓冲给 Wi-Fi/TLS 使用，结束后立刻恢复并关闭 Wi-Fi。关闭 Modem Sleep、预擦 64 KiB 块、16 KiB 流式缓冲，1 MB 包约 3 s 完成。
-4. **文件名匹配**：英语依次尝试 `<tag>_ava_celt20.bin`、`<tag>_ava_celt14.bin`、`<tag>.bin`；日语依次尝试 `<tag>_nanami_celt20.bin`、`<tag>.bin`。因此直接把 `data/audio/pack/` 下的产物上传即可，无需改名。
-5. **默认地址**：编译时从本地 `firmware/mvp/.pio/local/net_defaults.h` 读取（已被 `.gitignore` 排除），不写入公开仓库。
+1. 长按中键进入设置页，选中 Wi-Fi 后短按中键开启热点 `WordCard-Setup`。手机连上后，打开 `http://192.168.4.1`，填写 2.4 GHz Wi-Fi 凭证和读音包所在目录的地址。编译时若在 `firmware/mvp/.pio/local/net_defaults.h` 中配置了 `WC_DEFAULT_AUDIO_URL`，地址可留空。凭证保存在 NVS。
+2. 长按上键打开词书列表，选中缺少读音的词书。按中键进入提示页，再按一次中键下载。下载时按中键可取消。配网和下载都要求电池电压至少为 3.55 V。下载完成后可直接播放读音。
+3. 追加新包时，固件先写包体，再擦写读音目录。若分区末尾空间不足，固件会先清空旧目录再写新包。清空后下载中断，旧读音将不可用。更新目录扇区时断电也可能使目录失效。
+4. 英语读音包依次匹配 `<tag>_ava_celt20.bin`、`<tag>_ava_celt14.bin` 和 `<tag>.bin`。日语依次匹配 `<tag>_nanami_celt20.bin` 和 `<tag>.bin`。其中 `<tag>` 是词书标识，例如 `ox3000` 或 `n5`。
+
+当前 `audiodir.js` 生成的烧录镜像把首个读音包紧接目录存放。首次联网下载并擦写目录时，落在同一扇区的首包会失效，之后可按需重新下载对应读音。
 
 ## 16 MiB Flash 分区
 
 | 分区 | 偏移 | 大小 | 内容 |
 |---|---|---|---|
 | `app0` | `0x010000` | 3 MiB | 固件与内嵌点阵字库（含 Wi-Fi 与 TLS） |
-| `dict` | `0x310000` | 2 MiB | 全部 25,912 词全局词典 |
+| `dict` | `0x310000` | 2 MiB | 23,922 个全局词条 |
 | `books` | `0x510000` | 256 KiB | 16 本词书目录与词号表 |
 | `audio` | `0x550000` | 6.5 MiB | 读音包目录与包体（出厂牛津 3000 + N5，可联网追加，最多 24 本） |
-| `examples` | `0xBD0000` | 3.875 MiB | 全量 16 本书 WCEX v2 压缩详解 |
+| `examples` | `0xBD0000` | 3.875 MiB | 16 本词书共用的 WCEX v2 压缩详解 |
 | `progress` | `0xFB0000` | 128 KiB | 启动与按键诊断日志 |
 | `coredump` | `0xFD0000` | 64 KiB | 异常崩溃转储 |
-| `study` | `0xFE0000` | 128 KiB | 双银行持久化学习记录（`WCS2`） |
+| `study` | `0xFE0000` | 128 KiB | 双银行持久化学习记录（`WCS3`） |
 
 ## 编译与烧录
 
-设备实际使用的三套词库 JSON 已纳入私有仓库：`data/books/`（英语）、`data/books_ja/`（OK JLPT）、`data/books_phrase/`（常用短语）。合计 23,922 个词条、16 本词书。音频文件、原始词典和生成的点阵字库仍不纳入 Git 跟踪。直接使用仓库中的 JSON 即可打包，无需重新生成日语和短语源词库：
+从仓库根目录运行下列命令。词库打包直接读取 `data/books/`、`data/books_ja/` 和 `data/books_phrase/` 中已提交的 JSON。完整构建还需要 Node.js、Python（Pillow、`edge-tts`、NumPy、SoundFile 和 SciPy）、带 `libopus` 的 FFmpeg、PlatformIO 和本地字体。字体路径见 [固件说明](firmware/mvp/README.md#编译和烧录)。已有与当前词书匹配的 `audio.bin` 时可跳过读音生成步骤。
 
 ```powershell
 # 1. 生成词库、详解与点阵字库（输出到 firmware/mvp/.pio/local/）
@@ -92,15 +90,14 @@ node tools/dictpack.js
 node tools/examplepack.js
 python tools/fontpack.py --mvp --chars firmware/mvp/.pio/local/dict.chars.txt
 
-# 2. 合成与打包读音（默认：牛津 3000 + 日语 N5，20 kbps lowdelay CELT）
-#    英语 Ava -10%，日语由 tools/okjlpt_nanami.py 用 Nanami 以 -20% 语速生成
-python tools/tts_edge.py --book ox3000 --lang en --voice en-US-AvaNeural --output-dir data/audio/ava_celt20
-python tools/okjlpt_nanami.py --rate -20%
-node tools/audiopack.js ox3000 ava_celt20 --check
-node tools/audiopack.js n5 nanami_celt20 --check
-node tools/audiodir.js ox3000_ava n5_nanami_celt20
+# 2. 合成与打包牛津 3000 和 N5 的读音
+python tools/tts_edge.py --book ox3000 --lang en --voice en-US-AvaNeural --rate=-10% --output-dir data/audio/ava_celt20
+python tools/tts_edge.py --book n5 --lang ja --voice ja-JP-NanamiNeural --rate=-20% --output-dir data/audio/nanami_celt20
+node tools/audiopack.js ox3000 ava_celt20
+node tools/audiopack.js n5 nanami_celt20
+node tools/audiodir.js ox3000_ava_celt20 n5_nanami_celt20
 
-# 3. 编译并整机烧录（深睡时先按上键或中键唤醒）
+# 3. 编译并整机烧录（将 COM8 换成设备端口，深睡时先按上键或中键唤醒）
 cd firmware/mvp
 pio run -e mvp
 .\flash.ps1 -Port COM8 -Baud 921600
@@ -110,4 +107,4 @@ pio run -e mvp
 
 - 原理图、PCB 叠层、功耗、GPIO、3D 打印外壳参数与完整 BOM 见 [docs/hardware.md](docs/hardware.md)。
 - 固件架构、读音编码细节与诊断日志解析见 [firmware/mvp/README.md](firmware/mvp/README.md)。
-- 词库中的柯林斯英文释义、OK JLPT 日语释义与例句以及微软 Edge TTS 合成读音均仅限个人自用；如需公开发布，请换用 MIT 协议的 ECDICT / 公开 JLPT 词表与 Kokoro 本地语音（`tools/tts.py`）。
+- 词库包含柯林斯英文释义、OK JLPT 日语释义与例句，示例命令使用微软 Edge TTS 生成读音。公开发布词库或读音包前，请逐项核对来源的再分发许可。
