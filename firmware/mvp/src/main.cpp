@@ -1201,6 +1201,10 @@ static bool run_audio_download() {
 #ifndef WC_NO_AUDIO
     g_audio_ready = audio_init();
     if (g_audio_ready) audio_set(kCarrierPrescale, g_vol_shift);
+    if (ok || !g_audio_ready) {
+        diag_report(1u | (pack_ready() ? 2u : 0u) | (g_audio_ready ? 4u : 0u),
+                    static_cast<uint32_t>(book_words(cur)));
+    }
 #endif
     init_keys();
     g_last_key_ms = millis();

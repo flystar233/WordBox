@@ -21,12 +21,14 @@ constexpr int OUTPUT_RATE = OSR * RATE;      // 128 kHz：把整形噪声推到 
 constexpr int TIMER_CLOCK = 80000000;  // ESP32-C3 APB，MVP 固件没有动态调频
 constexpr int TIMER_DIVIDER = 5;             // 80 MHz / 5 / 128 kHz = 125（精确整除）
 constexpr int FRAME_SAMPLES = 960;           // 单包最大 60 ms @ 16 kHz（兼容 20/40/60 ms）
-constexpr int MAX_SAMPLES = RATE * 5 / 2;    // 最长 2.5 s 单词缓冲（80 KiB）
+constexpr int MAX_SAMPLES = RATE * 5 / 2;    // 最长 2.5 s 单词缓冲
+constexpr int PCM_BLOCK_SAMPLES = 2048;      // 每块最多 4 KiB，避免 Wi-Fi 退出后申请大块连续内存
+constexpr int PCM_BLOCK_COUNT = (MAX_SAMPLES + PCM_BLOCK_SAMPLES - 1) / PCM_BLOCK_SAMPLES;
 static_assert(TIMER_CLOCK % (TIMER_DIVIDER * OUTPUT_RATE) == 0, "inexact audio timer rate");
 
 OpusDecoder *s_dec = nullptr;
 int s_dbg[4] = {0, 0, 0, 0};   // 调试：包数、首包长度、opus 返回、skip
-int16_t *s_pcm = nullptr;
+int16_t *s_pcm[PCM_BLOCK_COUNT] = {};
 bool s_ready = false;
 int s_shift = 9;               // 默认 -6dB；实际值由 main 从 NVS 读出来再 audio_set
 volatile int s_end = 0, s_pos = 0;
@@ -44,6 +46,19 @@ inline __attribute__((always_inline)) void write_duty(int duty) {
     reg = (reg & ~0xffu) | static_cast<uint8_t>(duty);
 }
 
+inline __attribute__((always_inline)) int16_t &pcm_sample(int pos) {
+    return s_pcm[pos / PCM_BLOCK_SAMPLES][pos % PCM_BLOCK_SAMPLES];
+}
+
+void release_buffers() {
+    if (s_dec) opus_decoder_destroy(s_dec);
+    s_dec = nullptr;
+    for (auto &block : s_pcm) {
+        free(block);
+        block = nullptr;
+    }
+}
+
 bool IRAM_ATTR output_sample(void *) {
     if (!s_playing) return false;
     const int pos = s_pos;
@@ -57,8 +72,8 @@ bool IRAM_ATTR output_sample(void *) {
     // 8x 线性插值（128 kHz）+ 一阶误差反馈：
     // 降低 16-32 kHz 超声噪声峰，避免在 NS4150B D 类功放中混频折回听觉底噪。
     const int sub = s_sub;
-    const int s0 = s_pcm[pos];
-    const int s1 = (pos + 1 < s_end) ? s_pcm[pos + 1] : 0;
+    const int s0 = pcm_sample(pos);
+    const int s1 = (pos + 1 < s_end) ? pcm_sample(pos + 1) : 0;
     const int sample = (s0 * (OSR - sub) + s1 * sub + (OSR >> 1)) >> 3;
 
     const int shift = s_shift;
@@ -79,11 +94,13 @@ bool IRAM_ATTR output_sample(void *) {
 }
 
 // 仅裁掉 Opus 尾帧可能多出来的纯静音填充，不二次裁剪或淡出人声首尾（防吞清辅音首尾音）。
-int trim_opus_tail(const int16_t *pcm, int start, int end) {
+int trim_opus_tail(int start, int end) {
     constexpr int silence_thr = 48;  // 约 -57 dBFS，仅识别纯零填充
     constexpr int keep_tail = 320;   // 保留 20 ms 尾音护边
     int last = end;
-    while (last > start && (pcm[last - 1] < silence_thr && pcm[last - 1] > -silence_thr)) {
+    while (last > start) {
+        const int sample = pcm_sample(last - 1);
+        if (sample <= -silence_thr || sample >= silence_thr) break;
         --last;
     }
     if (last == start) return end;
@@ -96,19 +113,22 @@ int decode_word(int idx, int frames, bool *frame_error = nullptr) {
     s_dbg[0] = frames;
     s_dbg[3] = pack_skip();
     if (frames <= 0 || opus_decoder_ctl(s_dec, OPUS_RESET_STATE) != OPUS_OK) return 0;
+    int16_t frame_pcm[FRAME_SAMPLES];
     int samples = 0;
     for (int k = 0; k < frames && samples + FRAME_SAMPLES <= MAX_SAMPLES; k++) {
         const uint8_t *packet = nullptr;
         int len = 0;
         const bool got = pack_frame(idx, k, &packet, &len);
         if (k == 0) s_dbg[1] = got ? len : -1;
-        const int n = got ? opus_decode(s_dec, packet, len, s_pcm + samples, FRAME_SAMPLES, 0) : 0;
+        const int n = got ? opus_decode(s_dec, packet, len, frame_pcm, FRAME_SAMPLES, 0) : 0;
         if (k == 0) s_dbg[2] = n;
         if (n <= 0) {
             if (frame_error) *frame_error = true;
             return 0;
         }
-        samples += n;
+        for (int i = 0; i < n; ++i) {
+            pcm_sample(samples++) = frame_pcm[i];
+        }
     }
     return samples > pack_skip() ? samples : 0;
 }
@@ -125,18 +145,19 @@ void audio_set(int prescaler, int shift) {
 
 bool audio_init() {
     const auto fail = [](int stage) {
-        if (s_dec) opus_decoder_destroy(s_dec);
-        free(s_pcm);
-        s_dec = nullptr;
-        s_pcm = nullptr;
+        release_buffers();
         diag_stage(stage);
         return false;
     };
     if (s_ready) return true;
     s_dec = opus_decoder_create(RATE, 1, nullptr);
     if (!s_dec) return fail(41);
-    s_pcm = static_cast<int16_t *>(malloc(MAX_SAMPLES * sizeof(int16_t)));
-    if (!s_pcm) return fail(42);
+    for (int i = 0; i < PCM_BLOCK_COUNT; ++i) {
+        const int remaining = MAX_SAMPLES - i * PCM_BLOCK_SAMPLES;
+        const int count = remaining < PCM_BLOCK_SAMPLES ? remaining : PCM_BLOCK_SAMPLES;
+        s_pcm[i] = static_cast<int16_t *>(malloc(count * sizeof(int16_t)));
+        if (!s_pcm[i]) return fail(42);
+    }
 
     sigmadelta_config_t cfg = {};
     cfg.channel = CHANNEL;
@@ -172,12 +193,7 @@ void audio_deinit() {
         timer_deinit(TIMER_GROUP, TIMER_INDEX);
         s_ready = false;
     }
-    if (s_dec) {
-        opus_decoder_destroy(s_dec);
-        s_dec = nullptr;
-    }
-    free(s_pcm);
-    s_pcm = nullptr;
+    release_buffers();
 }
 
 int audio_scan(int *words_bad, int *frames_bad) {
@@ -234,7 +250,7 @@ bool audio_start(int idx) {
     diag_stage(DIAG_DECODE_DONE);
 
     const int play_start = pack_skip();
-    const int play_end = trim_opus_tail(s_pcm, play_start, end);
+    const int play_end = trim_opus_tail(play_start, end);
     if (play_end <= play_start) { diag_stage(DIAG_NO_AUDIO); return false; }
 
     s_pos = play_start;
