@@ -68,6 +68,20 @@ ESP32-C3 单词机固件，支持 16 本词书、离线 Opus 读音和可调自�
 
 ## 编译和烧录
 
+### 预编译固件
+
+仓库的 [prebuilt/](prebuilt/) 提供词匣 ESP32-C3（16 MiB Flash）的三个烧录文件。
+
+| 文件 | Flash 地址 |
+| --- | --- |
+| `bootloader.bin` | `0x0000` |
+| `partitions.bin` | `0x8000` |
+| `firmware.bin` | `0x10000` |
+
+已正常使用、且分区布局一致的词匣，升级时只写入 `firmware.bin`，并关闭烧录工具的整片擦除选项，即可保留原有词库和学习记录。首次烧录空白设备时，还需要按下文生成和写入词典、词书目录、读音及例句数据。
+
+### 从源码编译
+
 仓库已提供 `data/books/`、`data/books_ja/` 和 `data/books_phrase/` 下的 `books.json` 和 `dict.json`。三套数据共 23,922 个全局词条，其中英语 14,522 词、日语 6,006 词和常用短语 3,394 条。
 
 在仓库根目录生成词库、详解和字库。需要 Node.js、Python 和 Pillow。按 [fontpack.py](../../tools/fontpack.py) 中的默认路径准备 `data/src/fonts/` 下的 Zen Maru Gothic 和 Resource Han Rounded CN 字体。音标默认使用 Windows 的 Segoe UI，可用 `--ipa-font` 指定路径。
