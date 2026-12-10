@@ -1,4 +1,5 @@
 #include "db.h"
+#include "basic_words.h"
 #include <string.h>
 #include <stdlib.h>
 #include <esp_partition.h>
@@ -9,6 +10,8 @@ static uint32_t g_data0 = 0;
 static int g_n = 0;
 static uint32_t g_crc = 0;
 static uint8_t g_buf[4096];
+// Two bits per word: unknown, checked, or on the basic-word list.
+static uint8_t *g_basic_cache = nullptr;
 
 // 书目录
 static constexpr int kMaxBooks = 24;
@@ -57,6 +60,8 @@ static void scan_audio_catalog() {
 }
 
 bool db_open() {
+    free(g_basic_cache);
+    g_basic_cache = nullptr;
     g_dict = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x40, "dict");
     g_books = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x41, "books");
     g_ex = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x43, "examples");
@@ -202,6 +207,34 @@ uint32_t dict_index(int i) {
 }
 
 static char s_w[128], s_ph[128], s_cn[512];
+
+bool dict_is_basic_english(uint32_t word) {
+    if (!g_dict || word >= static_cast<uint32_t>(g_n)) return false;
+    if (!g_basic_cache) g_basic_cache = static_cast<uint8_t *>(calloc((g_n + 3) / 4, 1));
+    const unsigned shift = (word % 4) * 2;
+    if (g_basic_cache) {
+        const unsigned cached = (g_basic_cache[word / 4] >> shift) & 3u;
+        if (cached) return cached == 2;
+    }
+
+    uint32_t bounds[2];
+    if (esp_partition_read(g_dict, 20 + 4 * word, bounds, sizeof bounds) != ESP_OK ||
+        g_data0 > g_dict->size || bounds[1] <= bounds[0] ||
+        bounds[1] > g_dict->size - g_data0) return false;
+    char head[basic_words::max_length + 1];
+    const size_t span = bounds[1] - bounds[0];
+    const size_t len = span < sizeof head ? span : sizeof head;
+    if (esp_partition_read(g_dict, g_data0 + bounds[0], head, len) != ESP_OK) return false;
+    const unsigned n = static_cast<uint8_t>(head[0]);
+    bool basic = false;
+    if (n && n < len) {
+        memmove(head, head + 1, n);
+        head[n] = '\0';
+        basic = basic_words::contains(head);
+    }
+    if (g_basic_cache) g_basic_cache[word / 4] |= (basic ? 2u : 1u) << shift;
+    return basic;
+}
 
 bool db_get(int i, const char **w, const char **ph, const char **cn) {
     const uint32_t d = dict_index(i);

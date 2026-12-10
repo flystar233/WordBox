@@ -20,6 +20,22 @@ struct Round {
 };
 static_assert(sizeof(Round) == 26, "Round must have no implicit padding");
 
+template <typename ShouldRemove>
+bool remove_cards(Round &round, ShouldRemove should_remove) {
+    uint8_t kept = 0;
+    uint16_t retried = 0;
+    for (uint8_t i = 0; i < round.left; ++i) {
+        if (should_remove(round.cards[i])) continue;
+        round.cards[kept] = round.cards[i];
+        if (round.retried & (1u << i)) retried |= 1u << kept;
+        ++kept;
+    }
+    const bool changed = kept != round.left;
+    round.left = kept;
+    round.retried = retried;
+    return changed;
+}
+
 enum class Grade : uint8_t {
     Forgot,     // 揭晓后点“忘了”
     Remembered, // 揭晓后点“记得”

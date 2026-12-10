@@ -1,4 +1,5 @@
 #include "study.h"
+#include "study_history.h"
 #include <esp_attr.h>
 #include <esp_partition.h>
 #include <esp_system.h>
@@ -19,6 +20,8 @@ constexpr uint32_t slot_max = 0x0FFF;
 constexpr uint32_t clock_magic = 0x4B4C4357; // WCLK
 constexpr uint16_t interval_hours[max_level + 1] = {0, 0, 24, 72, 168, 360, 720, 1440, 2160};
 constexpr unsigned new_ring_size = 64;
+// 到期时间以小时存储，两个小时槽至少留出一小时再复习。
+constexpr uint32_t retry_delay_hours = 2;
 
 struct Record { uint32_t word; uint16_t value, pad0; uint32_t clock; Round round; uint16_t pad; uint32_t check; };
 struct Header { uint32_t id, crc, words, generation, epoch, clock; Round round; uint16_t pad; uint32_t check; };
@@ -85,23 +88,15 @@ bool erased(const void *p, size_t n) {
 
 uint8_t level_of(uint16_t v) { return v >> 12; }
 uint32_t due_of(uint16_t v) { return epoch + (v & slot_max); }
-uint16_t encode(uint8_t lv, uint32_t due_h) {
+uint16_t encode_at(uint8_t lv, uint32_t due_h, uint32_t base_epoch) {
     if (!lv) return 0;
-    uint32_t slot = due_h > epoch ? due_h - epoch : 0;
+    uint32_t slot = due_h > base_epoch ? due_h - base_epoch : 0;
     if (slot > slot_max) slot = slot_max;
     return static_cast<uint16_t>(lv << 12 | slot);
 }
 
-// 把所有到期时间改为相对新的 epoch；早已过期的词压到 0（仍是过期）。
-void rebase(uint32_t new_epoch) {
-    if (new_epoch <= epoch) return;
-    for (uint32_t i = 0; i < count; ++i) {
-        const uint16_t v = states[i];
-        if (!level_of(v)) continue;
-        const uint32_t d = due_of(v);
-        states[i] = static_cast<uint16_t>((v & 0xF000) | (d > new_epoch ? d - new_epoch : 0));
-    }
-    epoch = new_epoch;
+uint16_t encode(uint8_t lv, uint32_t due_h) {
+    return encode_at(lv, due_h, epoch);
 }
 
 bool load(int bank, Header &h) {
@@ -112,32 +107,62 @@ bool load(int bank, Header &h) {
         h.check == hash(states, count * 2, hash(&h, offsetof(Header, check)));
 }
 
+int history_record_committed(const study_history::StudyRecord &ref) {
+    if (ref.offset < start_log() || ref.offset + sizeof(Record) > bank_size) return 0;
+    bool failed = false;
+    for (uint32_t base = 0; base < 2 * bank_size; base += bank_size) {
+        Header header;
+        if (!read(base, &header, sizeof header)) { failed = true; continue; }
+        if (header.id != magic || header.generation != ref.generation || header.crc != crc) continue;
+        Record record;
+        if (!read(base + ref.offset, &record, sizeof record)) return -1;
+        return record.check == ref.check && record.check == hash(&record, offsetof(Record, check));
+    }
+    return failed ? -1 : 0;
+}
+
 bool compact() {
     const int bank = active == 0 ? 1 : 0;
     const uint32_t base = bank * bank_size;
     const uint32_t clock = clock_seconds();
-    rebase(clock / 3600);
     Header h{};
     h.id = magic; h.crc = crc; h.words = count; h.generation = generation + 1;
-    h.epoch = epoch; h.clock = clock; h.round = current;
+    h.epoch = clock / 3600 > epoch ? clock / 3600 : epoch;
+    h.clock = clock; h.round = current;
     h.round.pad = 0; h.pad = 0;
-    h.check = hash(states, count * 2, hash(&h, offsetof(Header, check)));
-    if (esp_partition_erase_range(part, base, bank_size) != ESP_OK ||
-        !write(base + sizeof h, states, count * 2) ||
-        !write(base + sizeof h.id, reinterpret_cast<const uint8_t *>(&h) + sizeof h.id, sizeof h - sizeof h.id) ||
-        !write(base, &h.id, sizeof h.id)) return false;
+    if (esp_partition_erase_range(part, base, bank_size) != ESP_OK) return false;
+    h.check = hash(&h, offsetof(Header, check));
+    constexpr uint32_t chunk_words = 512;
+    uint16_t chunk[chunk_words];
+    for (uint32_t i = 0; i < count;) {
+        const uint32_t n = count - i < chunk_words ? count - i : chunk_words;
+        for (uint32_t j = 0; j < n; ++j) {
+            const uint16_t v = states[i + j];
+            chunk[j] = encode_at(level_of(v), due_of(v), h.epoch);
+        }
+        if (!write(base + sizeof h + i * 2, chunk, n * 2)) return false;
+        h.check = hash(chunk, n * 2, h.check);
+        i += n;
+    }
+    if (!write(base + sizeof h.id, reinterpret_cast<const uint8_t *>(&h) + sizeof h.id, sizeof h - sizeof h.id))
+        return false;
     Header saved{};
-    if (!read(base, &saved, sizeof saved) || memcmp(&saved, &h, sizeof h)) return false;
-    uint8_t chunk[256];
+    if (!read(base, &saved, sizeof saved) || saved.id != UINT32_MAX) return false;
+    saved.id = h.id;
+    if (memcmp(&saved, &h, sizeof h)) return false;
     uint32_t checked = hash(&saved, offsetof(Header, check));
-    for (uint32_t i = 0; i < count * 2;) {
-        const uint32_t n = count * 2 - i < sizeof chunk ? count * 2 - i : sizeof chunk;
-        if (!read(base + sizeof h + i, chunk, n)) return false;
-        checked = hash(chunk, n, checked);
+    for (uint32_t i = 0; i < count;) {
+        const uint32_t n = count - i < chunk_words ? count - i : chunk_words;
+        if (!read(base + sizeof h + i * 2, chunk, n * 2)) return false;
+        checked = hash(chunk, n * 2, checked);
         i += n;
     }
     if (checked != saved.check) return false;
-    // 旧银行保持不动，下次轮换时才回收。
+    // 校验通过后写提交标记，再切换 RAM 的到期基准和活动银行。
+    if (!write(base, &h.id, sizeof h.id)) return false;
+    for (uint32_t i = 0; i < count; ++i)
+        states[i] = encode_at(level_of(states[i]), due_of(states[i]), h.epoch);
+    epoch = h.epoch;
     active = bank;
     generation = h.generation;
     tail = start_log();
@@ -146,17 +171,24 @@ bool compact() {
 }
 
 // lv/due_h 用绝对时间传入，换银行（epoch 前移）后再编码，避免编码与 epoch 错位。
-bool append(uint32_t word, uint8_t lv, uint32_t due_h, const Round &next) {
+bool append(uint32_t word, uint8_t lv, uint32_t due_h, const Round &next,
+            study_history::Action action = study_history::Action::None) {
     Round clean = next;
     clean.pad = 0;
-    if (!states || !valid(clean)) return false;
+    if (!states || !valid(clean) || !study_history::settle(history_record_committed)) return false;
     const bool out_of_range = word != no_word && lv && due_h > epoch + slot_max;
-    if ((active < 0 || tail + sizeof(Record) > bank_size || out_of_range) && !compact()) return false;
+    if ((active < 0 || tail + sizeof(Record) > bank_size || out_of_range) && !compact()) {
+        tail = bank_size;
+        return false;
+    }
     Record r{};
     r.word = word; r.value = word == no_word ? 0 : encode(lv, due_h);
     r.clock = clock_seconds(); r.round = clean;
     r.check = hash(&r, offsetof(Record, check));
     const uint32_t at = active * bank_size + tail;
+    const bool track = action != study_history::Action::None;
+    if (track && !study_history::stage(word, current.book, action, r.clock,
+        {generation, r.check, static_cast<uint16_t>(tail)})) return false;
     if (!write(at, &r, offsetof(Record, check)) || !write(at + offsetof(Record, check), &r.check, sizeof r.check)) {
         tail = bank_size;
         return false;
@@ -165,6 +197,7 @@ bool append(uint32_t word, uint8_t lv, uint32_t due_h, const Round &next) {
     saved_clock = r.clock;
     if (word != no_word) states[word] = r.value;
     current = clean;
+    if (track) study_history::commit();
     return true;
 }
 
@@ -232,6 +265,7 @@ bool open(uint32_t dictionary_crc, unsigned words) {
     states = static_cast<uint16_t *>(calloc(words, 2));
     if (!states) return false;
     count = words; crc = dictionary_crc;
+    study_history::open(crc);
     Header a{}, b{};
     const bool av = load(0, a), bv = load(1, b);
     if (!av && !bv) {
@@ -257,6 +291,7 @@ bool open(uint32_t dictionary_crc, unsigned words) {
         current = r.round;
     }
     clock_seconds();
+    study_history::settle(history_record_committed);
     return true;
 }
 
@@ -286,7 +321,8 @@ bool can_undo() { return last_undo.valid; }
 void clear_undo() { last_undo.valid = false; }
 bool undo() {
     if (!last_undo.valid || !states || last_undo.word >= count) return false;
-    if (!append(last_undo.word, last_undo.prev_level, last_undo.prev_due, last_undo.prev_round)) return false;
+    if (!append(last_undo.word, last_undo.prev_level, last_undo.prev_due, last_undo.prev_round,
+                study_history::Action::Undo)) return false;
     if (last_undo.prev_level == 0) { // 撤回一个新词，同时撤回它的计数
         new_head = (new_head + new_ring_size - 1) % new_ring_size;
         new_ring[new_head] = 0;
@@ -308,9 +344,14 @@ bool grade(unsigned word, Grade g) {
     uint8_t nl;
     uint32_t due_h = 0;
     if (g == Grade::Forgot) {
-        next.cards[next.left - 1] = card;
-        next.retried |= static_cast<uint16_t>(1u << (next.left - 1));
         nl = 1;
+        if (was_retried) {
+            --next.left;
+            due_h = t + retry_delay_hours;
+        } else {
+            next.cards[next.left - 1] = card;
+            next.retried |= static_cast<uint16_t>(1u << (next.left - 1));
+        }
     } else {
         --next.left;
         ++next.passed;
@@ -329,7 +370,9 @@ bool grade(unsigned word, Grade g) {
         if (iv >= 72) iv = iv - iv / 10 + esp_random() % (iv / 5 + 1);
         due_h = t + iv;
     }
-    if (!append(word, nl, due_h, next)) return false;
+    const auto action = g == Grade::Forgot ? study_history::Action::Forgot
+        : g == Grade::Known ? study_history::Action::Known : study_history::Action::Remembered;
+    if (!append(word, nl, due_h, next, action)) return false;
     if (lv == 0) {
         new_ring[new_head] = clock_seconds() + 1; // 存“时钟 + 1”，0 表示空位
         new_head = (new_head + 1) % new_ring_size;

@@ -9,6 +9,7 @@ bool db_get(int i, const char **w, const char **ph, const char **cn);
 uint32_t db_crc();
 unsigned dict_count();
 uint32_t dict_index(int i);
+bool dict_is_basic_english(uint32_t word);
 int book_read_words(int start, uint32_t *out, int count);
 int book_read_words_for(int book, int start, uint32_t *out, int count);
 

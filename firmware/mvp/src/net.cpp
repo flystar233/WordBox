@@ -1,4 +1,5 @@
 #include "net.h"
+#include "study_history.h"
 #include <Arduino.h>
 #include <DNSServer.h>
 #include <HTTPClient.h>
@@ -7,6 +8,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <esp_partition.h>
+#include <esp_system.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -220,24 +222,25 @@ bool has_config() {
     return load_config(c);
 }
 
-bool run_portal(StatusFn on_status, CancelFn should_cancel) {
+bool run_portal(StatusFn on_status, CancelFn should_cancel, bool time_only) {
     WifiGuard guard;
     Config cfg{};
-    load_config(cfg);
-
-    if (on_status) on_status("Wi-Fi 配网", "正在扫描附近网络...", 0, 0);
-    WiFi.mode(WIFI_AP_STA);
-    WiFi.disconnect(true, false);
-    const int nscan = WiFi.scanNetworks(false, false, false, 200);
     String scan_html;
-    for (int i = 0; i < nscan && i < 12; ++i) {
-        const String ss = WiFi.SSID(i);
-        if (!ss.length()) continue;
-        const String esc = html_escape(ss);
-        scan_html += "<button type=\"button\" class=\"net\" onclick=\"document.getElementById('s').value=this.dataset.s\" data-s=\"" +
-                     esc + "\">" + esc + " <span>" + String(WiFi.RSSI(i)) + " dBm</span></button>";
+    if (!time_only) {
+        load_config(cfg);
+        if (on_status) on_status("Wi-Fi 配网", "正在扫描附近网络...", 0, 0);
+        WiFi.mode(WIFI_AP_STA);
+        WiFi.disconnect(true, false);
+        const int nscan = WiFi.scanNetworks(false, false, false, 200);
+        for (int i = 0; i < nscan && i < 12; ++i) {
+            const String ss = WiFi.SSID(i);
+            if (!ss.length()) continue;
+            const String esc = html_escape(ss);
+            scan_html += "<button type=\"button\" class=\"net\" onclick=\"document.getElementById('s').value=this.dataset.s\" data-s=\"" +
+                         esc + "\">" + esc + " <span>" + String(WiFi.RSSI(i)) + " dBm</span></button>";
+        }
+        WiFi.scanDelete();
     }
-    WiFi.scanDelete();
 
     WiFi.mode(WIFI_AP);
     if (!WiFi.softAP(kApSsid)) return false;
@@ -248,9 +251,24 @@ bool run_portal(StatusFn on_status, CancelFn should_cancel) {
     dns.start(53, "*", ip);
     WebServer server(80);
     bool saved = false;
+    const String clock_token(esp_random(), HEX);
     uint32_t last_active = millis();
 
     auto send_page = [&](const String &notice) {
+        if (time_only) {
+            String html = F("<!doctype html><html lang='zh-CN'><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'><title>词匣 校准时间</title>"
+                "<body style='max-width:28em;margin:3em auto;padding:0 16px;background:#faf9f5;color:#24231f;font:16px sans-serif'>"
+                "<h1>校准时间</h1><p>把这台手机的当前时间发送给词匣。</p>");
+            if (notice.length()) html += "<p role='status'>" + html_escape(notice) + "</p>";
+            html += F("<form method='POST' action='/clock' onsubmit='this.elements.seconds.value=Math.floor(Date.now()/1000)'>"
+                      "<input type='hidden' name='seconds'><input type='hidden' name='token' value='");
+            html += clock_token;
+            html += F("'><button style='font:inherit;padding:.65em 1em' type='submit'>使用手机时间</button></form></body></html>");
+            server.sendHeader("Cache-Control", "no-store");
+            server.send(200, "text/html; charset=utf-8", html);
+            return;
+        }
         String html = F(
             "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -285,6 +303,7 @@ bool run_portal(StatusFn on_status, CancelFn should_cancel) {
         send_page("");
     });
     server.on("/save", HTTP_POST, [&]() {
+        if (time_only) { server.send(404); return; }
         last_active = millis();
         const String ss = server.arg("ssid");
         const String pw = server.arg("pass");
@@ -309,6 +328,26 @@ bool run_portal(StatusFn on_status, CancelFn should_cancel) {
                     "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                     "<body style='font-family:sans-serif;padding:32px;text-align:center'><h3>已保存</h3>"
                     "<p>单词机即将关闭热点并返回，可切回浏览器外继续使用。</p></body>");
+    });
+    server.on("/clock", HTTP_POST, [&]() {
+        if (!time_only || server.arg("token") != clock_token) { server.send(403); return; }
+        last_active = millis();
+        const String text = server.arg("seconds");
+        uint64_t seconds = 0;
+        bool digits = text.length() == 10;
+        for (unsigned i = 0; digits && i < text.length(); ++i) {
+            const char digit = text[i];
+            digits = digit >= '0' && digit <= '9';
+            if (digits) seconds = seconds * 10 + static_cast<unsigned>(digit - '0');
+        }
+        if (!digits || seconds > UINT32_MAX || !study_history::calibrate(static_cast<uint32_t>(seconds))) {
+            send_page("手机时间无效，请检查系统时间后重试。");
+            return;
+        }
+        saved = true;
+        server.send(200, "text/html; charset=utf-8",
+                    "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<h1>时间已校准</h1><p>词匣会关闭热点。以后每次评分都会记录校准后的时间。</p>");
     });
     server.onNotFound([&]() {
         last_active = millis();

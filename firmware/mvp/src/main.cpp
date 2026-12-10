@@ -11,6 +11,7 @@
 #include "board.h"
 #include "db.h"
 #include "study.h"
+#include "study_history.h"
 #include "audio.h"
 #include "net.h"
 #include "diag.h"
@@ -130,7 +131,11 @@ static Preferences g_prefs;
 enum class Page { Study, Examples, Settings, Books, AudioPrompt };
 static Page g_page = Page::Study;
 static bool g_study_ready = false, g_revealed = false, g_study_error = false;
-static bool g_study_empty = false; // 今日新词额度已满且本书无可复习词
+static bool g_study_complete = false;
+static bool g_extra_available = false;
+static bool g_filtered_empty = false;
+static bool g_filter_save_failed = false;
+static bool g_skip_basic = false;
 static bool g_first_book = false;
 static char g_net_error[64] = "";
 static char g_wifi_ssid[33] = "";
@@ -148,12 +153,13 @@ static bool g_book_error = false;
 static int g_book_cursor = 0;
 static int g_want_book = -1;
 static int g_book_mastered[24] = {};
+static int g_book_study_total[24] = {};
 static constexpr uint32_t LONG_PRESS_MS = 500;
 static constexpr uint32_t KEY_DEBOUNCE_MS = 30;   // 引脚稳定多久才算一次有效电平
 static constexpr uint32_t KEY_MIN_PRESS_MS = 50;  // 短于此时长的脉冲视为干扰，直接丢弃
 static int g_vol_shift = 8;                  // 8 = 0dB（默认最大声）；9/10/11 = -6/-12/-18dB
 static int g_settings_cursor = 0;            // 设置页当前行
-enum { kRowVoice, kRowVolume, kRowNewLimit, kRowStrength, kRowWifi, kRowSleep, kSettingsRows };
+enum { kRowVoice, kRowVolume, kRowNewLimit, kRowSkipBasic, kRowStrength, kRowWifi, kRowClock, kRowSleep, kSettingsRows };
 // 每日新词上限（最近 24 小时内第一次评分的新词数），0 表示不限。
 static const uint8_t kNewLimits[] = {10, 20, 30, 50, 0};
 static constexpr int kNewLimitChoices = sizeof(kNewLimits) / sizeof(kNewLimits[0]);
@@ -497,41 +503,38 @@ static void panel_fill(int x, int y, int w, int h) {
         for (int col = x; col < x + w; ++col) lpix(col, row, true);
 }
 
-static int count_book_mastered(int book) {
-    if (!g_study_ready || book < 0 || book >= books_count()) return 0;
+static bool filter_basic_for_book(int book) {
+    return g_skip_basic && book_lang(book) == 0 && strcmp(book_tag(book), "phrase") != 0;
+}
+
+static void refresh_book_stats(int book) {
+    if (!g_study_ready || book < 0 || book >= books_count() || book >= 24) return;
     const int total = book_words(book);
     const unsigned dcount = dict_count();
+    const uint32_t t = study::now();
+    const bool filter = filter_basic_for_book(book);
     uint32_t ids[128];
-    int mastered = 0;
+    int eligible = 0, mastered = 0, due = 0;
     for (int base = 0; base < total; base += 128) {
         const int got = book_read_words_for(book, base, ids, 128);
         if (got <= 0) break;
         for (int j = 0; j < got; ++j) {
-            if (ids[j] < dcount && study::mastered(ids[j])) ++mastered;
+            const uint32_t word = ids[j];
+            if (word >= dcount || (filter && dict_is_basic_english(word))) continue;
+            ++eligible;
+            const uint8_t level = study::level(word);
+            if (level >= study::mastered_level) ++mastered;
+            if (level && study::due(word) <= t) ++due;
         }
     }
-    return mastered;
+    g_book_study_total[book] = eligible;
+    g_book_mastered[book] = mastered;
+    if (book == book_current()) g_book_due = due;
 }
 
-static int count_book_due(int book) {
-    if (!g_study_ready || book < 0 || book >= books_count()) return 0;
-    const int total = book_words(book);
-    const unsigned dcount = dict_count();
-    const uint32_t t = study::now();
-    uint32_t ids[128];
-    int due = 0;
-    for (int base = 0; base < total; base += 128) {
-        const int got = book_read_words_for(book, base, ids, 128);
-        if (got <= 0) break;
-        for (int j = 0; j < got; ++j)
-            if (ids[j] < dcount && study::level(ids[j]) && study::due(ids[j]) <= t) ++due;
-    }
-    return due;
-}
-
-static void refresh_books_mastered() {
+static void refresh_books_stats() {
     const int n = books_count();
-    for (int i = 0; i < n && i < 24; ++i) g_book_mastered[i] = count_book_mastered(i);
+    for (int i = 0; i < n && i < 24; ++i) refresh_book_stats(i);
 }
 
 static void draw_books() {
@@ -557,8 +560,9 @@ static void draw_books() {
         }
         char words[24];
         const int done = (i >= 0 && i < 24) ? g_book_mastered[i] : 0;
-        if (done > 0) snprintf(words, sizeof words, "%d/%d", done, book_words(i));
-        else snprintf(words, sizeof words, "%d 词", book_words(i));
+        const int total = g_study_ready ? g_book_study_total[i] : book_words(i);
+        if (done > 0) snprintf(words, sizeof words, "%d/%d", done, total);
+        else snprintf(words, sizeof words, "%d 词", total);
         const int ww = text_w(words, font_examples_glyphs, font_examples_count);
         const int words_left = row_right - 5 - ww;
         if (!g_first_book && i == book_current() && tag_x + 28 < words_left) {
@@ -598,7 +602,7 @@ static void refresh_wifi_summary() {
 static void draw_settings() {
     draw_body(14, "设置");
     draw_rule(20);
-    // 6 项、一屏 4 行：选中行前保留一行，滚到底后不再下移。上下键移动高亮，中键确定。
+    // 一屏 4 行：选中行前保留一行，滚到底后不再下移。上下键移动高亮，中键确定。
     static constexpr int rows = 4, row_h = 21;
     static constexpr int row_top[rows] = {24, 45, 66, 87};
     const int sel = g_settings_cursor;
@@ -640,6 +644,11 @@ static void draw_settings() {
                 text_center_right(right - 4, y, row_h, limit, fg);
                 break;
             }
+            case kRowSkipBasic:
+                text_center(10, y, row_h, "跳过基础词", fg);
+                draw_toggle_pill(right - 4, y + 5, g_skip_basic, fg);
+                text_center_right(right - 33, y, row_h, g_skip_basic ? "开" : "关", fg);
+                break;
             case kRowStrength:
                 text_center(10, y, row_h, "复习强度", fg);
                 text_center_right(right - 4, y, row_h, kStrengthNames[g_strength_idx], fg);
@@ -658,6 +667,10 @@ static void draw_settings() {
                 text_center_right(right - 4, y, row_h, label, fg);
                 break;
             }
+            case kRowClock:
+                text_center(10, y, row_h, "校准时间", fg);
+                text_center_right(right - 4, y, row_h, study_history::clock_known() ? "已校准" : "未校准", fg);
+                break;
             default: {
                 draw_icon_moon(10, y + 6, fg);
                 text_center(23, y, row_h, "深睡", fg);
@@ -836,7 +849,7 @@ static void draw_headword(const char *word, bool centered = false) {
 
 static bool study_has_card() {
     const auto &r = study::round();
-    return r.book == book_current() && r.left && r.cards[0] < db_count();
+    return !g_filter_save_failed && r.book == book_current() && r.left && r.cards[0] < db_count();
 }
 
 static void draw_study_card(const char *w, const char *ph, const char *cn) {
@@ -846,7 +859,7 @@ static void draw_study_card(const char *w, const char *ph, const char *cn) {
     // 已掌握进度只用下方进度轨表示，具体数字在词书列表里看。
     panel_text(8, 13, bname);
     int right_left = view_w() - 60;
-    const int total = db_count();
+    const int total = g_study_ready ? g_book_study_total[cur] : db_count();
     const int done = (cur >= 0 && cur < 24) ? g_book_mastered[cur] : 0;
     if (g_book_due > 0) {
         char due[24];
@@ -854,9 +867,11 @@ static void draw_study_card(const char *w, const char *ph, const char *cn) {
         right_left -= text_w(due, font_examples_glyphs, font_examples_count);
         panel_text(right_left, 13, due);
     }
-    const uint8_t card_level = study_has_card() ? study::level(dict_index(study::round().cards[0])) : 0;
-    if (study_has_card()) {
-        const char *tag = card_level ? "复习" : "新";
+    const bool has_card = study_has_card();
+    const uint32_t word = has_card ? dict_index(study::round().cards[0]) : UINT32_MAX;
+    const uint8_t card_level = study::level(word);
+    if (has_card) {
+        const char *tag = !card_level ? "新" : study::due(word) > study::now() ? "提前" : "复习";
         const int bx = 8 + text_w(bname, font_examples_glyphs, font_examples_count) + 5;
         const int bw = text_w(tag, font_examples_glyphs, font_examples_count) + 6;
         if (bx + bw + 6 < right_left) {
@@ -1017,12 +1032,19 @@ static void draw_page() {
         draw_rule(20);
         char status[40];
         snprintf(status, sizeof status, "本轮记得 %u 词", unsigned(r.passed));
-        panel_text(10, 56, g_study_empty ? "今日新词已满" : r.passed && r.book == book_current() ? status : "开始学习");
+        const char *heading = r.passed && r.book == book_current() ? status : "开始学习";
+        if (g_filtered_empty) heading = "本书无可学词";
+        else if (g_study_complete) heading = "今日任务已完成";
+        panel_text(10, 56, heading);
         if (g_study_error) panel_text(10, 80, "保存失败，请重试");
-        else if (g_study_empty) panel_text(10, 80, "可在设置调高上限");
+        else if (g_filtered_empty) panel_text(10, 80, "可在设置关闭跳过基础词");
+        else if (g_study_complete && !g_extra_available) panel_text(10, 80, "暂无到期任务");
         const int baseline = view_h() - 4;
         draw_rule(baseline - 13);
-        draw_key_hint(8, baseline, 'M', "下一轮");
+        int x = 8;
+        if (study::can_undo()) x = draw_key_hint(x, baseline, 'U', "撤销") + 8;
+        if (!g_filtered_empty)
+            draw_key_hint(x, baseline, 'M', g_extra_available ? "额外练习" : "刷新");
         draw_key_hint_right(view_w() - 8, baseline, 'U', "长按词书");
     } else draw_study_card(w, ph, cn);
     draw_battery();
@@ -1046,15 +1068,17 @@ static void keep_smallest(uint16_t *pos, uint32_t *key, unsigned &n, uint16_t p,
     if (k < key[worst]) { pos[worst] = p; key[worst] = k; }
 }
 
-static void start_study_round() {
+static void start_study_round(bool allow_extra = false) {
     constexpr unsigned cap = study::capacity;
     study::Round next{};
     next.book = static_cast<uint8_t>(book_current());
     uint16_t due_pos[cap], soon_pos[cap], fresh[20];
     uint32_t due_key[cap], soon_key[cap];
     unsigned n_due = 0, n_soon = 0, n_fresh = 0, due_total = 0;
+    unsigned skipped = 0, postponed = 0;
     const uint32_t now = study::now();
     const int total = db_count();
+    const bool filter = filter_basic_for_book(next.book);
     const unsigned dcount = dict_count();
     uint32_t ids[128];
     for (int base = 0; base < total && base <= UINT16_MAX; base += 128) {
@@ -1063,6 +1087,10 @@ static void start_study_round() {
         for (int j = 0; j < got && base + j <= UINT16_MAX; ++j) {
             const uint32_t id = ids[j];
             if (id >= dcount) continue;
+            if (filter && dict_is_basic_english(id)) {
+                ++skipped;
+                continue;
+            }
             const uint16_t pos = static_cast<uint16_t>(base + j);
             const uint8_t lv = study::level(id);
             if (lv == 0) {
@@ -1076,8 +1104,10 @@ static void start_study_round() {
                 ++due_total;
                 // 学习档（刚忘过）最优先，其余按到期时间早的优先。
                 keep_smallest(due_pos, due_key, n_due, pos, lv == 1 ? tie : ((d + 1) << 8) | tie);
-            } else {
+            } else if (lv > 1) {
                 keep_smallest(soon_pos, soon_key, n_soon, pos, (d << 8) | tie);
+            } else {
+                ++postponed;
             }
         }
     }
@@ -1099,8 +1129,8 @@ static void start_study_round() {
         fresh[other] = fresh[i];
         next.cards[next.left++] = card;
     }
-    // 没有到期词也没有可学的新词（全书学完或今日新词已满）：提前复习最快到期的词。
-    if (!next.left) {
+    // 今日任务完成后，只有主动选择额外练习才会提前复习。
+    if (!next.left && allow_extra) {
         for (unsigned i = 0; i < n_soon; ++i) next.cards[next.left++] = soon_pos[i];
     }
     // 复习词和新词打散混排。
@@ -1110,12 +1140,30 @@ static void start_study_round() {
         next.cards[i - 1] = next.cards[k];
         next.cards[k] = t;
     }
-    // 排不出词不一定是保存失败：这本书全是从没学过的新词、而今日新词额度已满时，
-    // 本轮本来就该是空的。只有连词表都是空的时候才算词库异常。
     const bool empty = !next.left;
-    g_study_empty = empty && n_fresh > 0 && !n_soon;
-    g_study_error = (empty && !g_study_empty) || (!empty && !study::begin(next));
+    g_study_complete = empty && (n_fresh || n_soon || postponed);
+    g_extra_available = g_study_complete && n_soon > 0;
+    g_filtered_empty = empty && skipped > 0 && skipped == static_cast<unsigned>(total);
+    g_study_error = empty ? !g_study_complete && !g_filtered_empty : !study::begin(next);
     g_revealed = false;
+}
+
+static void sync_study_round(bool allow_extra = false) {
+    if (!g_study_ready) return;
+    g_filter_save_failed = false;
+    study::Round next = study::round();
+    if (next.book == book_current() && filter_basic_for_book(next.book)) {
+        const uint16_t current = next.cards[0];
+        if (study::remove_cards(next, [](uint16_t pos) { return dict_is_basic_english(dict_index(pos)); })) {
+            if (!study::begin(next)) {
+                g_study_error = g_filter_save_failed = true;
+                return;
+            }
+            if (!next.left || next.cards[0] != current) g_revealed = false;
+        }
+    }
+    if (!study_has_card()) start_study_round(allow_extra);
+    else g_study_error = false;
 }
 
 static bool g_cancel_armed = false;
@@ -1166,7 +1214,7 @@ static void draw_net_screen(const char *title, const char *detail, uint32_t done
 
 static void init_keys();
 
-static bool run_wifi_portal() {
+static bool run_wifi_portal(bool time_only = false) {
     if (battery_mv() < 3550) {
         snprintf(g_net_error, sizeof g_net_error, "电量偏低，请先充电");
         return false;
@@ -1174,7 +1222,7 @@ static bool run_wifi_portal() {
     audio_deinit();
     g_audio_ready = false;
     reset_cancel_watch();
-    const bool ok = net::run_portal(draw_net_screen, wifi_cancel_pressed);
+    const bool ok = net::run_portal(draw_net_screen, wifi_cancel_pressed, time_only);
     refresh_wifi_summary();
 #ifndef WC_NO_AUDIO
     g_audio_ready = audio_init();
@@ -1251,8 +1299,7 @@ static void handle_key(int pin, bool longp) {
 #ifndef WC_DEBUG
                         g_prefs.putInt("book", g_book_cursor);
 #endif
-                        if (g_book_cursor >= 0 && g_book_cursor < 24)
-                            g_book_mastered[g_book_cursor] = count_book_mastered(g_book_cursor);
+                        refresh_book_stats(g_book_cursor);
                         g_first_book = g_book_error = false;
                         if (!book_has_audio(g_book_cursor)) {
                             g_net_error[0] = '\0';
@@ -1269,7 +1316,7 @@ static void handle_key(int pin, bool longp) {
                     g_book_error = true;
                 } else g_book_error = true;
             } else if (longp || g_book_cursor == book_current()) {
-                if (!study_has_card()) start_study_round();
+                if (!study_has_card()) sync_study_round();
                 g_page = Page::Study;
             } else if (book_select(g_book_cursor)) {
 #ifndef WC_DEBUG
@@ -1277,10 +1324,8 @@ static void handle_key(int pin, bool longp) {
 #endif
                 study::clear_undo();
                 g_revealed = g_study_error = false;
-                if (!study_has_card()) start_study_round();
-                if (g_book_cursor >= 0 && g_book_cursor < 24)
-                    g_book_mastered[g_book_cursor] = count_book_mastered(g_book_cursor);
-                g_book_due = count_book_due(g_book_cursor);
+                sync_study_round();
+                refresh_book_stats(g_book_cursor);
                 if (!book_has_audio(g_book_cursor)) {
                     g_net_error[0] = '\0';
                     refresh_wifi_summary();
@@ -1307,7 +1352,7 @@ static void handle_key(int pin, bool longp) {
     if (pin == PIN_KEY_UP && longp) {          // 长按上：选书
         g_book_cursor = book_current();
         g_book_error = false;
-        refresh_books_mastered();
+        refresh_books_stats();
         g_page = Page::Books;
         draw_page();
         return;
@@ -1357,6 +1402,20 @@ static void handle_key(int pin, bool longp) {
                     g_prefs.putInt("new_idx", g_new_idx);
 #endif
                     break;
+                case kRowSkipBasic: {
+#ifndef WC_DEBUG
+                    if (!g_prefs.putBool("skip_basic", !g_skip_basic)) break;
+#endif
+                    const int book = book_current();
+                    const bool was_filtering = filter_basic_for_book(book);
+                    g_skip_basic = !g_skip_basic;
+                    if (was_filtering || filter_basic_for_book(book)) {
+                        study::clear_undo();
+                        sync_study_round();
+                        refresh_book_stats(book);
+                    }
+                    break;
+                }
                 case kRowStrength:
                     g_strength_idx = (g_strength_idx + 1) % kStrengthChoices;
                     study::set_interval_scale(kStrengthPercent[g_strength_idx]);
@@ -1367,6 +1426,9 @@ static void handle_key(int pin, bool longp) {
                 case kRowWifi:
                     run_wifi_portal();   // 打开热点配网
                     refresh_wifi_summary();
+                    break;
+                case kRowClock:
+                    run_wifi_portal(true);
                     break;
                 default:
                     g_sleep_idx = (g_sleep_idx + 1) % kSleepChoices;
@@ -1402,9 +1464,17 @@ static void handle_key(int pin, bool longp) {
         return;
     }
     bool card_changed = false;
-    if (!longp && !study_has_card()) {
+    if (!longp && pin == PIN_KEY_UP && (!study_has_card() || !g_revealed) && study::can_undo()) {
+        g_study_error = !study::undo();
+        if (!g_study_error) {
+            g_filter_save_failed = false;
+            refresh_book_stats(book_current());
+            g_revealed = false;
+            card_changed = study_has_card();
+        }
+    } else if (!longp && !study_has_card()) {
         if (pin == PIN_KEY_MENU || pin == PIN_KEY_DOWN) {
-            start_study_round();
+            sync_study_round(pin == PIN_KEY_MENU && g_extra_available);
             card_changed = !g_study_error && study_has_card();
         }
     } else if (!longp && pin == PIN_KEY_MENU) {
@@ -1413,18 +1483,6 @@ static void handle_key(int pin, bool longp) {
             examples_get(study::round().cards[0], g_example, sizeof g_example);
             g_example_page = 0;
             g_page = Page::Examples;
-        }
-    } else if (!longp && !g_revealed && pin == PIN_KEY_UP) {
-        // 未揭晓时短按上键：撤销上一次手滑跳过或误评，拉回刚才那个词。
-        if (study::can_undo()) {
-            g_study_error = !study::undo();
-            if (!g_study_error) g_book_due = count_book_due(book_current());
-            if (!g_study_error) {
-                const int cur = book_current();
-                if (cur >= 0 && cur < 24) g_book_mastered[cur] = count_book_mastered(cur);
-                g_revealed = false;
-                card_changed = study_has_card();
-            }
         }
     } else if (!longp && (g_revealed || pin == PIN_KEY_DOWN)) {
         // 未揭晓时，下键是熟词快进；揭晓后才按上下键自评。
@@ -1442,7 +1500,7 @@ static void handle_key(int pin, bool longp) {
             g_book_due += int(is_due()) - int(was_due);
             if (g_book_due < 0) g_book_due = 0;
             g_revealed = false;
-            // 本轮走完后自动无缝接上下一轮，不再每 5 词停下要求按中键。
+            // 有到期词或额度内的新词时，自动接上下一轮。
             if (!study_has_card()) start_study_round();
             card_changed = !g_study_error && study_has_card();
         }
@@ -1597,6 +1655,7 @@ void setup() {
 #ifndef WC_DEBUG
     g_prefs.begin("wc", false);
     g_autoplay = g_prefs.getBool("voice_opt_in", false);
+    g_skip_basic = g_prefs.getBool("skip_basic", false);
     g_vol_shift = g_prefs.getInt("vol", 8);
     if (g_vol_shift < 8 || g_vol_shift > 11) g_vol_shift = 8;
     g_sleep_idx = g_prefs.getInt("sleep_idx", 2);
@@ -1646,15 +1705,13 @@ void setup() {
     }
     if (study::has_progress()) {
         if (g_want_book < 0 && study::round().left) book_select(study::round().book);
-        if (!study_has_card()) start_study_round();
-        const int cur = book_current();
-        if (cur >= 0 && cur < 24) g_book_mastered[cur] = count_book_mastered(cur);
-        g_book_due = count_book_due(cur);
+        sync_study_round();
+        refresh_book_stats(book_current());
         g_page = Page::Study;
     } else {
         g_first_book = true;
         g_book_cursor = book_current();
-        refresh_books_mastered();
+        refresh_books_stats();
         g_page = Page::Books;
     }
 #endif

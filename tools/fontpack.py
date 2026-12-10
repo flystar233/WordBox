@@ -35,7 +35,7 @@ FONT_JP_BODY = os.path.join(ROOT, 'data', 'src', 'fonts', 'zen-maru-gothic', 'Ze
 FONT_CN_BODY = os.path.join(ROOT, 'data', 'src', 'fonts', 'resource-han-rounded-cn', 'ResourceHanRoundedCN-Medium.ttf')
 
 MVP_OUT = os.path.join(ROOT, 'firmware', 'mvp', '.pio', 'local')
-UI_CHARS = '词书设置单自动读音开关音量深睡分钟无操作当前上下选择菜单确认长按返回无法打开不可用例句释义译文未安装包学习先回想词义揭晓记得忘了保存失败请重试本轮开始没有新词或浏览一已熟跳过详解中键复习撤销重听'
+UI_CHARS = '词书设置单自动读音开关音量深睡分钟无操作当前上下选择菜单确认长按返回无法打开不可用例句释义译文未安装包学习先回想词义揭晓记得忘了保存失败请重试本轮开始没有新词或浏览一已熟跳过详解中键复习撤销重听校准时间'
 
 
 class FontChain:
